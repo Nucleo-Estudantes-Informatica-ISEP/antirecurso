@@ -27,7 +27,8 @@ Verified against web `dev` at `699af5e` and API `origin/dev` at `b875c47`.
 - Saved state is version 2: `questionIds` in presentation order, `answers`, `currentQuestionIndex`. The server validates only structure, uniqueness and subject membership (`exam_state_policy.ts`, `exams_controller.ts` `saveState`). Bound saves require the same question id set as the attempt.
 - The web never sends `attempt_id`. A case-insensitive search for "attempt" under `src` matches only `src/lib/auth.ts`, `src/lib/server-auth.ts` and `src/services/examReview.test.ts`. The web resumes by calling generation again and keeping the saved ids that happen to be returned (`src/app/(guest)/exams/[id]/answer/[mode]/page.tsx`, around the `generateExam` and `reorderByIds` calls). A random regeneration cannot reproduce a conditional exam, so resume has to move to stored attempts first.
 - The web reshuffles every exam locally with a per-subject seed in `localStorage` (`src/utils/examShuffle.ts`), on the answer page and on the review page. That breaks "parent before dependent" unless conditional exams skip it.
-- Answer history drives `new`, `wrong`, `hard` and the stats (`answer_questions`, `is_wrong`). A locked dependent must not create an `answer_questions` row, or it would count as seen or wrong.
+- Answer history drives `new`, `wrong`, `hard` and the stats (`answer_questions`, `is_wrong`). The verifier writes a row for every submitted question, and an unanswered one gets a null option and `is_wrong = true`. `new` treats any row as seen, `wrong` reads the latest `is_wrong` per question and `hard` counts wrong rows. A locked dependent must therefore not create an `answer_questions` row, or it would count as seen and wrong.
+- Admin `PUT /questions/:id` assigns `source` when the request carries one (`questions_controller.ts`, `update`).
 
 ## Terminology
 
@@ -81,8 +82,8 @@ Reasons: transitive unlock and re-lock semantics, answer pruning and slot accoun
 | --- | --- | --- |
 | `default` | yes | `N = 10` slots. |
 | `realistic` | never | It must mirror the real exam format: fixed `N`, every question graded, subject penalties. |
-| `new` | yes | A dependent counts as seen only when it was applicable and answered. |
-| `wrong` | yes | A dependent in the wrong pool pulls its parent into the exam. |
+| `new` | yes | A dependent counts as seen when it was applicable, answered or not. A locked appearance does not count. |
+| `wrong` | yes | An applicable dependent left unanswered counts as wrong. A dependent in the wrong pool pulls its parent into the exam. |
 | `hard` | yes | Wrong counts only come from applicable rows. |
 | `custom` | yes | `N = n_of_questions`. |
 
@@ -120,14 +121,14 @@ Verification (`POST /exams/verify`): request shape is unchanged. The client stil
 
 Saved state: unchanged, still `version: 2`. No locked flag is stored.
 
-Review (`GET /exams/:id`): each item gains `locked?: true` and `depends_on?: { question_id: number }`. A locked item has `selected_option_id: null` and `is_wrong: false`.
+Review (`GET /exams/:id`): each item gains `locked?: true` and `depends_on?: { question_id: number }`. A locked item has `selected_option_id: null` and `is_wrong: false`. An unlocked dependent left unanswered has `selected_option_id: null`, `is_wrong: true` and no `locked` field.
 
 ### 6. Save and resume
 
 - Conditional exams exist only as stored attempts. The web resumes with `GET /exams/attempts/:id` for the questions, dependency metadata and original order, plus `GET /exams/state` for answers, time and position. It never regenerates a conditional exam.
 - The set of locked questions is a pure function of `(questions, answers)`. It is recomputed on load and after every selection.
 - Invariant: `answers` never contains a locked question. The client prunes the entry when a parent selection is cleared. The server, for attempt-bound saves, drops answers of locked questions instead of rejecting the save, because a client and a server can disagree for one request.
-- Bound saves of a conditional attempt additionally require every dependent to appear after its parent in `questionIds`; otherwise `400`.
+- Bound saves of a conditional attempt require `questionIds` to equal the snapshot order exactly, same ids in the same sequence; any other order is a `400`. A parent-before-dependent check is not enough: a snapshot `[parent, dependent, other]` saved as `[parent, other, dependent]` would pass it, and `currentQuestionIndex: 1` would restore the dependent instead of `other`, because recovery uses the snapshot order. Exact order also keeps units contiguous. The check applies whether `attempt_id` is sent or inferred from the active state. A different id set keeps the current `409`.
 - `currentQuestionIndex` indexes the full `questionIds` list, locked slots included, so indexes stay stable. If the restored index points at a locked slot, the client moves to the nearest earlier unlocked slot.
 - Pending exam progress (`answers.length / totalQuestions`) counts locked slots in the total in v1. This is a known inaccuracy, not a correctness issue. Exposing an applicable count for pending rows is an optional follow-up.
 
@@ -160,7 +161,8 @@ not_applicable    = slots.length - applicable.length
 ```
 
 - Answers submitted for locked slots are ignored, not rejected, so stale clients and retries stay idempotent.
-- Locked slots create no `answer_questions` row. They appear in the snapshot `grading` with `locked: true`, which is what keeps review working.
+- Locked slots create no `answer_questions` row. They appear in the snapshot `grading` as `{ optionId: null, isWrong: false, locked: true }`, which is what keeps review working. A locked appearance leaves the question's earlier history, and therefore its pools, unchanged.
+- Every applicable slot is recorded as today, dependents included. An unlocked dependent left unanswered gets an `answer_questions` row with a null option and `is_wrong = true`, and a snapshot `grading` entry `{ optionId: null, isWrong: true }` without `locked`. In the score it is `notAnswered`: part of `applicable`, with no penalty. In history it is seen for `new`, belongs to `wrong` while that is its latest row, counts toward `hard` and counts in the stats, exactly like an unanswered independent question.
 - For replay hashing, answers of locked slots are normalized to null before hashing on conditional attempts. Non-conditional attempts keep the current hash.
 - `applicable >= 1` always, because a dependent is only ever generated together with its parent.
 
@@ -184,7 +186,7 @@ A unit has at most 5 slots (`MAX_DEPENDENTS_PER_PARENT = 4`), equal to `MIN_CUST
 `QuestionDependencyPolicy` runs on the resulting graph of a batch, so a batch may create a parent and its dependents together. It rejects:
 
 1. `question == parent`;
-2. different `subject_id`, `exam` or `source` between the two;
+2. different `subject_id`, `exam` or `source` between the two (this also covers stored edges of any question a batch changes, even when the entry omits `depends_on`);
 3. a parent that is itself a dependent (depth > `MAX_DEPENDENCY_DEPTH`);
 4. a dependent that is already a parent;
 5. more than 4 dependents on a parent;
@@ -206,6 +208,8 @@ Reviewed import (`questions:import`) gets an optional entry field, always keyed 
 - The apply step writes questions first, then dependency rows, in the same transaction, under the existing lock.
 - The audit before and after snapshots include the dependency.
 - Admin `PUT /questions/:id` does not change dependencies, and keeps rejecting option order changes, so unlock references cannot go stale.
+- Admin `PUT /questions/:id` rejects with `422` a `source` that differs from the stored one when the question is a dependent or a parent. Changing one endpoint would always break the same-source rule. An omitted, null or unchanged `source` is accepted. Linked questions change source only through a reviewed batch that updates the whole unit.
+- That check runs inside the update transaction: first take `LOCK TABLE questions IN ROW EXCLUSIVE MODE`, which waits for a running import (it holds `SHARE ROW EXCLUSIVE`), then lock the question row, then re-read its `source` and dependency rows before writing. A row lock alone would not wait for an import that is adding the edge.
 
 Read-only integrity diagnostic for operators, to be added to `docs/QUESTION_IMPORT.md`:
 
@@ -248,7 +252,9 @@ API:
 - Generation: each mode, exact `N` slots, parent before dependents, unit contiguity, `realistic` and anonymous never receive dependents, `conditional=true` without `attempt_id` is `422`.
 - Verification: locked slots ignored, scores for the worked examples, no `answer_questions` row for locked slots, replay with stale locked answers returns the original result, non-conditional hash unchanged.
 - Review: a completed conditional attempt lists every slot, locked ones with `locked: true`.
-- State: bound save prunes locked answers, rejects dependent-before-parent order.
+- State: bound save prunes locked answers and accepts only the snapshot order. Save and resume case: for a snapshot `[parent, dependent, other]`, saving `[parent, other, dependent]` is a `400` although the parent still comes first; saving the snapshot order with `currentQuestionIndex: 2` and recovering it restores `other`.
+- Unlocked unanswered dependent (regression): answer the parent and leave the dependent null. It counts in `applicable` as not answered; one `answer_questions` row has a null option and `is_wrong = true`; the snapshot grading has no `locked`; review lists it unanswered; `new` treats it as seen and `wrong` includes it with its parent. The same attempt with the parent unanswered writes no row for the dependent and leaves its pools unchanged.
+- Admin update: changing `source` on a parent and on a dependent is a `422` and changes nothing; an unchanged or omitted `source` succeeds; an unlinked question can still change it; an update racing an import that adds the edge cannot leave mismatched sources.
 - Importer: dry-run, apply and repeat, `null` clears, a cyclic or cross-subject batch blocks everything and writes no audit.
 
 Web:
@@ -294,7 +300,10 @@ Acceptance criteria:
 - [ ] `conditional` query parameter, `depends_on` on generated and recovered questions, snapshot extended.
 - [ ] Generation algorithm for all modes except `realistic`, anonymous requests unchanged.
 - [ ] Verification with applicable-count scoring, locked grading, canonical replay hash and `not_applicable`.
-- [ ] Review returns locked slots; saved state prunes locked answers and rejects dependent-before-parent order.
+- [ ] An unlocked unanswered dependent is recorded with a null option and `is_wrong = true`, counts as seen and wrong, and has no `locked` flag; a locked one writes no row. Regression covers both states.
+- [ ] Review returns locked slots; saved state prunes locked answers.
+- [ ] Bound saves of a conditional attempt require the exact snapshot order (`400` otherwise), with a save and resume case where the list is reordered and the parent still comes first.
+- [ ] `PUT /questions/:id` rejects a `source` change on a parent and on a dependent (`422`), validated inside the transaction under the locks in decision 8, with tests for both endpoints.
 - [ ] `docs/API.md`, `docs/DATABASE_SCHEMA.md` and `docs/QUESTION_IMPORT.md` updated, integrity query documented.
 
 Dependencies:
@@ -311,7 +320,8 @@ Acceptance criteria:
 - [ ] Pure locked-set function and selection reducer that prunes dependent answers.
 - [ ] Locked numeration bubbles, skipped navigation, finish button on the last unlocked slot, progress and submit warning over unlocked slots.
 - [ ] `aria-live` announcement and PT and EN messages kept in sync.
-- [ ] Server order kept for conditional exams on answer and review pages.
+- [ ] Server order kept for conditional exams on answer and review pages, and sent unchanged as `questionIds` in every state save.
+- [ ] Review shows an unlocked unanswered dependent as unanswered, not as locked.
 - [ ] Result page shows `not_applicable` when present; review shows locked slots.
 - [ ] Vitest and Playwright tests from the test plan.
 
