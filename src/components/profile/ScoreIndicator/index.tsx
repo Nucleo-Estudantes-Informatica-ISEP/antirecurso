@@ -38,7 +38,7 @@ const ScoreIndicator: React.FC<ScoreIndicatorProps> = ({ score, maxScore = 100, 
   }, [scoreValue, score]);
 
   return (
-    <div className={cn('score-indicator', className)}>
+    <div className={cn('score-indicator w-[320px] max-w-full mx-auto', className)}>
       <div className="indicator">
         <svg
           className="indicator-gauge"

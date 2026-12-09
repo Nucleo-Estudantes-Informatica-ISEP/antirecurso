@@ -90,7 +90,7 @@ createServer(async (request, response) => {
             percentage_of_questions_seen: 80,
             mode_scores: { default: 4 },
             suggested_mode: 'default',
-            times: [125],
+            times: [{ time: 125 }],
             mean_time: 125,
             place_in_scoreboard: 2
           });

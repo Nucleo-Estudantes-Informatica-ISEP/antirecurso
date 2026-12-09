@@ -1,9 +1,3 @@
-.score-indicator {
-  width: 320px;
-  max-width: 100%;
-  margin-inline: auto;
-}
-
 .indicator {
   position: relative;
   width: 100%;

@@ -9,7 +9,8 @@ const question = 'What does HTML describe?';
 async function expectScoreGaugeContained(
   card: Locator,
   expectedResult: string,
-  expectedPoints: string
+  expectedPoints: string,
+  expectedDashOffset: number
 ) {
   const gauge = card.locator('.indicator-gauge');
   const track = card.getByTestId('score-indicator-track');
@@ -20,13 +21,44 @@ async function expectScoreGaugeContained(
   await expect(result).toContainText(expectedResult);
   await expect(valores).toContainText(expectedPoints);
 
-  const [cardBox, gaugeBox, trackBox, progressBox, resultBox, valoresBox] = await Promise.all([
+  // Wait for the progress sweep animation to settle before reading final paint metrics.
+  await progress.evaluate(async (node) => {
+    await Promise.all(node.getAnimations().map((animation) => animation.finished));
+  });
+
+  const [cardBox, gaugeBox, trackBox, progressBox, resultBox, valoresBox, paint] = await Promise.all([
     card.boundingBox(),
     gauge.boundingBox(),
     track.boundingBox(),
     progress.boundingBox(),
     result.boundingBox(),
-    valores.boundingBox()
+    valores.boundingBox(),
+    gauge.evaluate((svg) => {
+      const trackEl = svg.querySelector<SVGPathElement>('[data-testid="score-indicator-track"]');
+      const progressEl = svg.querySelector<SVGPathElement>(
+        '[data-testid="score-indicator-progress"]'
+      );
+      if (!trackEl || !progressEl) return null;
+      const trackStyle = getComputedStyle(trackEl);
+      const progressStyle = getComputedStyle(progressEl);
+      return {
+        track: {
+          visibility: trackStyle.visibility,
+          opacity: Number.parseFloat(trackStyle.opacity),
+          stroke: trackStyle.stroke,
+          strokeWidth: Number.parseFloat(trackStyle.strokeWidth),
+          length: trackEl.getTotalLength()
+        },
+        progress: {
+          visibility: progressStyle.visibility,
+          opacity: Number.parseFloat(progressStyle.opacity),
+          stroke: progressStyle.stroke,
+          strokeWidth: Number.parseFloat(progressStyle.strokeWidth),
+          strokeDashoffset: Number.parseFloat(progressStyle.strokeDashoffset),
+          length: progressEl.getTotalLength()
+        }
+      };
+    })
   ]);
 
   expect(cardBox).not.toBeNull();
@@ -35,8 +67,29 @@ async function expectScoreGaugeContained(
   expect(progressBox).not.toBeNull();
   expect(resultBox).not.toBeNull();
   expect(valoresBox).not.toBeNull();
+  expect(paint).not.toBeNull();
 
-  if (!cardBox || !gaugeBox || !trackBox || !progressBox || !resultBox || !valoresBox) return;
+  if (!cardBox || !gaugeBox || !trackBox || !progressBox || !resultBox || !valoresBox || !paint) {
+    return;
+  }
+
+  expect(gaugeBox.width / gaugeBox.height).toBeCloseTo(2, 1);
+
+  expect(paint.track.visibility).toBe('visible');
+  expect(paint.track.opacity).toBeGreaterThan(0);
+  expect(paint.track.stroke).not.toBe('none');
+  expect(paint.track.stroke).not.toBe('rgba(0, 0, 0, 0)');
+  expect(paint.track.strokeWidth).toBeGreaterThan(0);
+  expect(paint.track.length).toBeGreaterThan(0);
+
+  expect(paint.progress.visibility).toBe('visible');
+  expect(paint.progress.opacity).toBeGreaterThan(0);
+  expect(paint.progress.stroke).not.toBe('none');
+  expect(paint.progress.stroke).not.toBe('rgba(0, 0, 0, 0)');
+  expect(paint.progress.stroke).not.toBe(paint.track.stroke);
+  expect(paint.progress.strokeWidth).toBeGreaterThan(0);
+  expect(paint.progress.length).toBeGreaterThan(0);
+  expect(paint.progress.strokeDashoffset).toBeCloseTo(expectedDashOffset, 1);
 
   expect(gaugeBox.x).toBeGreaterThanOrEqual(cardBox.x);
   expect(gaugeBox.x + gaugeBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
@@ -127,7 +180,11 @@ test('guest browses subjects, completes a random exam and sees the result', asyn
 
   await expect(page).toHaveURL('/en/exams/17/points');
   await expect(main.getByText('You passed the exam!')).toBeVisible();
-  await expectScoreGaugeContained(main.locator('.rounded-xl').first(), '100 out of 100', '20 points');
+  const resultCard = main.locator('.rounded-xl').first();
+  await expectScoreGaugeContained(resultCard, '100 out of 100', '20 points', 0);
+  await page.setViewportSize({ width: 320, height: 812 });
+  await expectScoreGaugeContained(resultCard, '100 out of 100', '20 points', 0);
+  await page.setViewportSize({ width: 1280, height: 720 });
   await main.getByRole('button', { name: 'Review answers' }).click();
   await expect(
     page.getByText('Detailed review of saved exams requires authentication.')
@@ -242,22 +299,55 @@ test('regular student cannot list users', async ({ page }) => {
   expect(operation.status()).toBe(403);
 });
 
-for (const viewport of [
-  { name: 'desktop', width: 1280, height: 800 },
-  { name: 'narrow desktop', width: 1024, height: 800 },
-  { name: 'mobile', width: 375, height: 812 }
+for (const scenario of [
+  {
+    name: 'desktop (EN)',
+    width: 1280,
+    height: 800,
+    path: '/en/stats/17',
+    heading: 'Overall average',
+    result: '75 out of 100',
+    points: '15 points'
+  },
+  {
+    name: 'narrow desktop (EN)',
+    width: 1024,
+    height: 800,
+    path: '/en/stats/17',
+    heading: 'Overall average',
+    result: '75 out of 100',
+    points: '15 points'
+  },
+  {
+    name: 'mobile 375px (EN)',
+    width: 375,
+    height: 812,
+    path: '/en/stats/17',
+    heading: 'Overall average',
+    result: '75 out of 100',
+    points: '15 points'
+  },
+  {
+    name: 'narrow mobile 320px (PT)',
+    width: 320,
+    height: 812,
+    path: '/pt/stats/17',
+    heading: 'Média global',
+    result: '75 em 100',
+    points: '15 valores'
+  }
 ]) {
-  test(`subject stats global average gauge stays centered and unclipped on ${viewport.name}`, async ({
+  test(`subject stats global average gauge stays centered and unclipped on ${scenario.name}`, async ({
     page
   }) => {
-    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.setViewportSize({ width: scenario.width, height: scenario.height });
     await signIn(page, 'student');
-    await page.goto('/en/stats/17');
+    await page.goto(scenario.path);
 
-    const heading = page.getByText('Overall average', { exact: true });
+    const heading = page.getByText(scenario.heading, { exact: true });
     await expect(heading).toBeVisible();
 
     const card = page.locator('.rounded-xl').filter({ has: heading }).first();
-    await expectScoreGaugeContained(card, '75 out of 100', '15 points');
+    await expectScoreGaugeContained(card, scenario.result, scenario.points, 25);
   });
 }
