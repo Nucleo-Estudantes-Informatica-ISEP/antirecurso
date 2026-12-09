@@ -93,14 +93,14 @@ const SubjectStatsPage: React.FC<SubjectStatsProps> = ({ params }) => {
 
         {/* Score Indicator */}
         <Card className="lg:col-span-3">
-          <CardContent className="p-5 md:p-6 flex flex-col items-center justify-center">
+          <CardContent className="p-5 md:p-6 flex flex-col items-center justify-center h-full">
             <p className="text-xs uppercase tracking-wider text-muted-foreground font-semibold mb-2">
               {t('copy.overall_average')}
             </p>
             {subjectStats ? (
               <ScoreIndicator score={statsView?.averageGrade ?? 0} />
             ) : (
-              <Skeleton className="h-32 w-48 mt-2 rounded-t-full" />
+              <Skeleton className="w-full max-w-48 aspect-[2/1] mt-2 rounded-t-full" />
             )}
           </CardContent>
         </Card>

@@ -71,6 +71,30 @@ createServer(async (request, response) => {
         return json(200, [subject]);
       case 'GET /subjects/17':
         return json(200, subject);
+      case 'GET /subjects/17/stats':
+        if (actor)
+          return json(200, {
+            n_of_answers: 10,
+            n_of_answered: 8,
+            total_of_questions: 10,
+            n_of_wrong_answers: 2,
+            n_of_correct: 6,
+            n_of_exams_taken: 4,
+            n_of_exams_passed: 3,
+            user_scores: [{ score: 75, created_at: date }],
+            exam_weight: 0.5,
+            min_grade: 9.5,
+            average_grade: 75,
+            percentage_of_exams_passed: 75,
+            percentage_of_correct_answers: 75,
+            percentage_of_questions_seen: 80,
+            mode_scores: { default: 4 },
+            suggested_mode: 'default',
+            times: [125],
+            mean_time: 125,
+            place_in_scoreboard: 2
+          });
+        break;
       case 'GET /exams/generate/17':
         if (!token && mode === 'default') return json(200, [question]);
         break;

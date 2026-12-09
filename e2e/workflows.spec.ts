@@ -1,10 +1,74 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { encode } from 'next-auth/jwt';
 
 const subject = 'Web Engineering';
 const picker = '/en/exams/17/answer';
 const question = 'What does HTML describe?';
+
+async function expectScoreGaugeContained(
+  card: Locator,
+  expectedResult: string,
+  expectedPoints: string
+) {
+  const gauge = card.locator('.indicator-gauge');
+  const track = card.getByTestId('score-indicator-track');
+  const progress = card.getByTestId('score-indicator-progress');
+  const result = card.locator('.result');
+  const valores = card.locator('.valores');
+
+  await expect(result).toContainText(expectedResult);
+  await expect(valores).toContainText(expectedPoints);
+
+  const [cardBox, gaugeBox, trackBox, progressBox, resultBox, valoresBox] = await Promise.all([
+    card.boundingBox(),
+    gauge.boundingBox(),
+    track.boundingBox(),
+    progress.boundingBox(),
+    result.boundingBox(),
+    valores.boundingBox()
+  ]);
+
+  expect(cardBox).not.toBeNull();
+  expect(gaugeBox).not.toBeNull();
+  expect(trackBox).not.toBeNull();
+  expect(progressBox).not.toBeNull();
+  expect(resultBox).not.toBeNull();
+  expect(valoresBox).not.toBeNull();
+
+  if (!cardBox || !gaugeBox || !trackBox || !progressBox || !resultBox || !valoresBox) return;
+
+  expect(gaugeBox.x).toBeGreaterThanOrEqual(cardBox.x);
+  expect(gaugeBox.x + gaugeBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+  expect(gaugeBox.y).toBeGreaterThanOrEqual(cardBox.y);
+  expect(gaugeBox.y + gaugeBox.height).toBeLessThanOrEqual(cardBox.y + cardBox.height);
+
+  const cardCenterX = cardBox.x + cardBox.width / 2;
+  const gaugeCenterX = gaugeBox.x + gaugeBox.width / 2;
+  expect(Math.abs(gaugeCenterX - cardCenterX)).toBeLessThanOrEqual(2);
+
+  expect(Math.abs(trackBox.x - progressBox.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(trackBox.y - progressBox.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(trackBox.width - progressBox.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(trackBox.height - progressBox.height)).toBeLessThanOrEqual(1);
+
+  const centerY = gaugeBox.y + gaugeBox.height;
+  const innerRadius = (123 / 320) * gaugeBox.width;
+  for (const labelBox of [resultBox, valoresBox]) {
+    const labelCenterX = labelBox.x + labelBox.width / 2;
+    expect(Math.abs(labelCenterX - gaugeCenterX)).toBeLessThanOrEqual(2);
+    const topLeftDist = Math.hypot(labelBox.x - gaugeCenterX, centerY - labelBox.y);
+    const topRightDist = Math.hypot(
+      labelBox.x + labelBox.width - gaugeCenterX,
+      centerY - labelBox.y
+    );
+    expect(topLeftDist).toBeLessThan(innerRadius);
+    expect(topRightDist).toBeLessThan(innerRadius);
+    expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(centerY + 2);
+  }
+
+  expect(resultBox.y + resultBox.height).toBeLessThanOrEqual(valoresBox.y + 1);
+}
 
 async function signIn(page: Page, role: 'student' | 'admin') {
   const secret = process.env.E2E_SESSION_SECRET;
@@ -63,6 +127,7 @@ test('guest browses subjects, completes a random exam and sees the result', asyn
 
   await expect(page).toHaveURL('/en/exams/17/points');
   await expect(main.getByText('You passed the exam!')).toBeVisible();
+  await expectScoreGaugeContained(main.locator('.rounded-xl').first(), '100 out of 100', '20 points');
   await main.getByRole('button', { name: 'Review answers' }).click();
   await expect(
     page.getByText('Detailed review of saved exams requires authentication.')
@@ -176,3 +241,23 @@ test('regular student cannot list users', async ({ page }) => {
   const operation = await page.request.get('/api/protected/users');
   expect(operation.status()).toBe(403);
 });
+
+for (const viewport of [
+  { name: 'desktop', width: 1280, height: 800 },
+  { name: 'narrow desktop', width: 1024, height: 800 },
+  { name: 'mobile', width: 375, height: 812 }
+]) {
+  test(`subject stats global average gauge stays centered and unclipped on ${viewport.name}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await signIn(page, 'student');
+    await page.goto('/en/stats/17');
+
+    const heading = page.getByText('Overall average', { exact: true });
+    await expect(heading).toBeVisible();
+
+    const card = page.locator('.rounded-xl').filter({ has: heading }).first();
+    await expectScoreGaugeContained(card, '75 out of 100', '15 points');
+  });
+}
