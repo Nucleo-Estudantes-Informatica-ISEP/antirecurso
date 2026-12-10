@@ -9,12 +9,14 @@ interface UmamiPageContext {
   hostname: string;
 }
 
+interface AnalyticsPayload {
+  url: string;
+  name?: AnalyticsEventName;
+  data?: AnalyticsEventData;
+}
+
 export interface UmamiTracker {
-  track: (buildPayload: (props: UmamiPageContext) => UmamiPageContext & {
-    url: string;
-    name?: AnalyticsEventName;
-    data?: AnalyticsEventData;
-  }) => void;
+  track: (buildPayload: (props: UmamiPageContext) => UmamiPageContext & AnalyticsPayload) => void;
 }
 
 declare global {
@@ -58,11 +60,14 @@ const ALLOWED_STATIC_PATHS = new Set([
 
 const ALLOWED_EXAM_MODES = new Set(['default', 'realistic', 'new', 'wrong', 'hard', 'custom']);
 const ALLOWED_LANGS = new Set(['pt', 'en']);
+const MAX_PENDING_EVENTS = 20;
+const pendingEvents: AnalyticsPayload[] = [];
 
 let runtimeEnabled = false;
 
 export function setAnalyticsRuntimeEnabled(enabled: boolean): void {
   runtimeEnabled = enabled;
+  if (!enabled) clearPendingAnalyticsEvents();
 }
 
 export function isAnalyticsRuntimeEnabled(): boolean {
@@ -134,43 +139,67 @@ function sanitizeEventPayload<K extends AnalyticsEventName>(
   }
 }
 
-function getActiveTracker(): UmamiTracker | null {
-  if (!runtimeEnabled || typeof window === 'undefined') return null;
-  if (!hasAnalyticsConsent(readConsent())) return null;
-  if (typeof window.umami?.track !== 'function') return null;
-  return window.umami;
+function canTrack(): boolean {
+  return runtimeEnabled && typeof window !== 'undefined' && hasAnalyticsConsent(readConsent());
 }
 
-export function trackPageView(pathname: string): boolean {
-  const tracker = getActiveTracker();
-  if (!tracker) return false;
+function getReadyTracker(): UmamiTracker | null {
+  return typeof window.umami?.track === 'function' ? window.umami : null;
+}
 
-  const sanitizedPath = sanitizeAnalyticsPath(pathname);
-  if (!sanitizedPath) return false;
-
+function send(tracker: UmamiTracker, payload: AnalyticsPayload): boolean {
   try {
-    tracker.track(({ website, hostname }) => ({ website, hostname, url: sanitizedPath }));
+    tracker.track(({ website, hostname }) => ({ website, hostname, ...payload }));
     return true;
   } catch {
     return false;
   }
+}
+
+export function clearPendingAnalyticsEvents(): void {
+  pendingEvents.length = 0;
+}
+
+export function flushPendingAnalyticsEvents(): void {
+  if (!canTrack()) {
+    clearPendingAnalyticsEvents();
+    return;
+  }
+
+  const tracker = getReadyTracker();
+  if (!tracker) return;
+
+  for (const payload of pendingEvents.splice(0)) {
+    send(tracker, payload);
+  }
+}
+
+export function trackPageView(pathname: string): boolean {
+  if (!canTrack()) return false;
+
+  const tracker = getReadyTracker();
+  const url = sanitizeAnalyticsPath(pathname);
+  return Boolean(tracker && url && send(tracker, { url }));
 }
 
 export function trackEvent<K extends AnalyticsEventName>(
   name: K,
   payload: AnalyticsEventMap[K]
 ): boolean {
-  const tracker = getActiveTracker();
-  if (!tracker) return false;
+  if (!canTrack()) return false;
 
   const url = sanitizeAnalyticsPath(window.location.pathname);
   const sanitized = sanitizeEventPayload(name, payload);
   if (!url || !sanitized) return false;
 
-  try {
-    tracker.track(({ website, hostname }) => ({ website, hostname, url, name, data: sanitized }));
+  const event = { url, name, data: sanitized };
+  const tracker = getReadyTracker();
+  if (!tracker) {
+    if (pendingEvents.length === MAX_PENDING_EVENTS) pendingEvents.shift();
+    pendingEvents.push(event);
     return true;
-  } catch {
-    return false;
   }
+
+  flushPendingAnalyticsEvents();
+  return send(tracker, event);
 }

@@ -244,6 +244,13 @@ createServer(async (request, response) => {
                   ? first(defaults)
                   : Object.assign(defaults, { name: first, data: second });
                 window.__umamiEvents.push(payload);
+                return fetch('/api/umami-test/collect', {
+                  method: 'POST',
+                  credentials: 'omit',
+                  keepalive: true,
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ type: 'event', payload: payload })
+                });
               }
             };
           })();

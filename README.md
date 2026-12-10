@@ -259,6 +259,7 @@ AntiRecurso uses **Umami** (cookieless, zero npm dependencies, dynamically loade
 - **Privacy & data minimization**:
   - Automatic tracking is disabled (`data-auto-track="false"`), search queries are excluded (`data-exclude-search="true"`), and browser Do Not Track is respected (`data-do-not-track="true"`).
   - Page views and events include only the configured website ID, hostname, sanitized path, and the allowlisted event fields when applicable. Referrers and document titles are omitted.
+  - The site's `strict-origin` referrer policy keeps paths and query strings out of browser referrer headers, including requests to a same-origin collector. Consented product events wait in a bounded in-memory queue while the tracker loads and are discarded on opt-out.
   - `/admin/*`, `/api/*`, `/login`, `/register`, `/reset-password/*`, `/account/*`, and `/conta/*` are excluded from page views. Private exam attempt IDs in `/exams/[id]/review` and `/exams/[id]/points` are masked to `[id]`.
   - Only five allowlisted product events are sent: `exam_started` (`subject_id`, `mode`, `resumed`, `authenticated`), `exam_completed` (`subject_id`, `mode`, `passed`, `authenticated`), `note_opened` (`subject_id`), `note_liked` (`subject_id`, `liked`), and `language_changed` (`from`, `to`). No access tokens, account identifiers, emails, question text, or exam answers are ever sent.
 

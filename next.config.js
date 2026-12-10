@@ -21,10 +21,16 @@ const nextConfig = {
       '/:lang(pt|en)/exams/:id/(answer|points|review)/:path*',
       '/:lang(pt|en)/notes/:id'
     );
-    return sources.map((source) => ({
-      source,
-      headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }]
-    }));
+    return [
+      {
+        source: '/:path*',
+        headers: [{ key: 'Referrer-Policy', value: 'strict-origin' }]
+      },
+      ...sources.map((source) => ({
+        source,
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }]
+      }))
+    ];
   },
   images: {
     remotePatterns: [

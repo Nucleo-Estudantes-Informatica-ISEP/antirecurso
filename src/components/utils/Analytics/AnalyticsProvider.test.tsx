@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { trackEvent } from '@/lib/analytics';
 import { writeConsent } from '@/lib/consent';
 import { AnalyticsProvider } from './index';
 
@@ -130,5 +131,35 @@ describe('AnalyticsProvider', () => {
     });
     expect(document.querySelector('script[data-antirecurso-analytics]')).toBeNull();
     expect(window.umami).toBeUndefined();
+  });
+
+  it('discards pending product events when consent is revoked before the script loads', () => {
+    writeConsent('analytics');
+    render(
+      <AnalyticsProvider config={enabledConfig}>
+        <div />
+      </AnalyticsProvider>
+    );
+
+    expect(trackEvent('note_opened', { subject_id: 17 })).toBe(true);
+
+    act(() => {
+      writeConsent('essential');
+    });
+    act(() => {
+      writeConsent('analytics');
+    });
+
+    const track = vi.fn();
+    const script = document.querySelector('script[data-antirecurso-analytics]');
+    expect(script).not.toBeNull();
+    act(() => {
+      window.umami = { track };
+      script?.dispatchEvent(new Event('load'));
+    });
+
+    expect(track).toHaveBeenCalledTimes(1);
+    expect(track.mock.calls[0][0]({})).toMatchObject({ url: '/en/exams' });
+    expect(track.mock.calls[0][0]({})).not.toHaveProperty('name');
   });
 });

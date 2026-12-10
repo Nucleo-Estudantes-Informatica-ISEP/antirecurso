@@ -52,9 +52,12 @@ afterEach(() => {
 
 describe('NoteCard analytics', () => {
   it('ignores a second like click until the first request settles', async () => {
-    const pending = Promise.withResolvers<void>();
+    let finishToggle = () => {};
+    const pending = new Promise<void>((resolve) => {
+      finishToggle = resolve;
+    });
     const toggleNoteLikeMock = vi.mocked(toggleNoteLike);
-    toggleNoteLikeMock.mockClear().mockReturnValueOnce(pending.promise);
+    toggleNoteLikeMock.mockClear().mockReturnValueOnce(pending);
     toggleNoteLikeMock.mockResolvedValue(undefined);
     const track = vi.fn();
     window.umami = { track };
@@ -74,7 +77,7 @@ describe('NoteCard analytics', () => {
     expect(button).toBeDisabled();
     expect(track).not.toHaveBeenCalled();
 
-    pending.resolve();
+    finishToggle();
     const likedButton = await screen.findByRole('button', { name: '3' });
     expect(likedButton).toBeEnabled();
     expect(track).toHaveBeenCalledTimes(1);

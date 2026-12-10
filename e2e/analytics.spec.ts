@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Request } from '@playwright/test';
 
 interface RecordedUmamiCall {
   website: string;
@@ -10,6 +10,7 @@ interface RecordedUmamiCall {
 
 test.beforeEach(async ({ page }) => {
   await page.route('https://gravatar.com/**', (route) => route.abort());
+  await page.route('**/api/umami-test/collect', (route) => route.fulfill({ json: {} }));
 });
 
 test('never loads analytics before consent or with legacy essential-only confirmation', async ({
@@ -166,4 +167,46 @@ test('loads Umami after consent, tracks sanitized page views and exam events, an
     () => ((window as unknown as { __umamiEvents?: RecordedUmamiCall[] }).__umamiEvents ?? []).length
   );
   expect(countAfterNav).toBe(countBeforeNav);
+});
+
+test('preserves a consented exam start while Umami loads and limits collector request referrers', async ({
+  page
+}) => {
+  const { origin, hostname } = new URL(test.info().project.use.baseURL!);
+  const examPath = '/en/exams/17/answer/default';
+  const collectorRequests: Request[] = [];
+  await page.addInitScript(() => localStorage.setItem('@AntiRecurso:consent', 'analytics'));
+  page.on('request', (request) => {
+    if (request.url() === `${origin}/api/umami-test/collect`) collectorRequests.push(request);
+  });
+
+  let releaseScript = () => {};
+  const scriptGate = new Promise<void>((resolve) => {
+    releaseScript = resolve;
+  });
+  await page.route('**/umami/script.js', async (route) => {
+    await scriptGate;
+    await route.continue();
+  });
+
+  try {
+    await page.goto(`${examPath}?private=secret#fragment`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('What does HTML describe?')).toBeVisible();
+    expect(collectorRequests).toHaveLength(0);
+  } finally {
+    releaseScript();
+  }
+
+  await expect.poll(() => collectorRequests.length).toBeGreaterThanOrEqual(2);
+  expect(collectorRequests.map((request) => request.postDataJSON().payload)).toContainEqual({
+    website: '00000000-0000-4000-8000-000000000082',
+    hostname,
+    url: examPath,
+    name: 'exam_started',
+    data: { subject_id: 17, mode: 'default', resumed: false, authenticated: false }
+  });
+  for (const request of collectorRequests) {
+    expect(request.method()).toBe('POST');
+    expect(await request.headerValue('referer')).toBe(`${origin}/`);
+  }
 });

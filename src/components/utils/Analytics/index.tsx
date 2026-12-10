@@ -3,7 +3,12 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import type { AnalyticsConfig } from '@/lib/analytics-config';
-import { setAnalyticsRuntimeEnabled, trackPageView } from '@/lib/analytics';
+import {
+  clearPendingAnalyticsEvents,
+  flushPendingAnalyticsEvents,
+  setAnalyticsRuntimeEnabled,
+  trackPageView
+} from '@/lib/analytics';
 import {
   hasAnalyticsConsent,
   readConsent,
@@ -39,7 +44,10 @@ export function AnalyticsProvider({ config, children }: AnalyticsProviderProps) 
 
   useEffect(() => {
     setConsent(readConsent());
-    return subscribeConsent(setConsent);
+    return subscribeConsent((state) => {
+      if (!hasAnalyticsConsent(state)) clearPendingAnalyticsEvents();
+      setConsent(state);
+    });
   }, []);
 
   const active = config.enabled && Boolean(config.scriptUrl && config.websiteId) && hasAnalyticsConsent(consent);
@@ -57,6 +65,7 @@ export function AnalyticsProvider({ config, children }: AnalyticsProviderProps) 
     const existing = document.querySelector<HTMLScriptElement>(ANALYTICS_SCRIPT_SELECTOR);
     if (existing) {
       if (typeof window.umami?.track === 'function') {
+        flushPendingAnalyticsEvents();
         setScriptLoaded(true);
       }
       return;
@@ -77,10 +86,14 @@ export function AnalyticsProvider({ config, children }: AnalyticsProviderProps) 
     }
 
     script.addEventListener('load', () => {
-      if (!cancelled) setScriptLoaded(true);
+      if (cancelled) return;
+      flushPendingAnalyticsEvents();
+      setScriptLoaded(true);
     });
     script.addEventListener('error', () => {
-      if (!cancelled) setScriptLoaded(false);
+      if (cancelled) return;
+      clearPendingAnalyticsEvents();
+      setScriptLoaded(false);
     });
 
     document.head.appendChild(script);
