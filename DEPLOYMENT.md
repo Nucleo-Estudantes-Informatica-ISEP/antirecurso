@@ -59,6 +59,22 @@ The effective callback URL is:
 
 The matching callback and post-logout URLs must be registered on the `antirecurso-web` ZITADEL application.
 
+### Optional website analytics (Umami)
+
+Product analytics is configured at runtime via server environment variables (no Docker rebuild required):
+
+```dotenv
+ANALYTICS_ENABLED=true
+ANALYTICS_UMAMI_SCRIPT_URL=https://analytics.nei-isep.org/script.js
+ANALYTICS_UMAMI_WEBSITE_ID=...
+ANALYTICS_UMAMI_DOMAINS=antirecurso.nei-isep.org
+```
+
+- **Production**: enabled automatically only when both `ANALYTICS_UMAMI_SCRIPT_URL` (HTTPS) and `ANALYTICS_UMAMI_WEBSITE_ID` are set, unless `ANALYTICS_ENABLED=false`.
+- **Staging**: leave analytics variables unset or set `ANALYTICS_ENABLED=false` to keep staging silent, or point to a dedicated staging Umami website ID with `ANALYTICS_UMAMI_DOMAINS` restricted to the staging hostname so staging traffic never mixes with production metrics.
+- **Development / test**: disabled by default even if variables exist; set `ANALYTICS_ENABLED=true` explicitly to verify locally.
+- Product analytics stays separate from backend/proxy operational logs and correlation IDs (`antirecurso-api-adonis#87`).
+
 ## Local development
 
 `.env.example` uses the local services directly:

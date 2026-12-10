@@ -221,6 +221,26 @@ createServer(async (request, response) => {
       case 'GET /study-note':
         response.writeHead(200, { 'content-type': 'text/plain' });
         return response.end('HTML study notes content');
+      case 'GET /umami/script.js':
+        response.writeHead(200, {
+          'content-type': 'application/javascript; charset=utf-8',
+          'cache-control': 'no-store'
+        });
+        return response.end(`
+          (function () {
+            window.__umamiEvents = window.__umamiEvents || [];
+            window.umami = {
+              track: function (first, second) {
+                if (typeof first === 'function') {
+                  var payload = first({ url: window.location.pathname, hostname: window.location.hostname });
+                  window.__umamiEvents.push({ type: 'pageview', payload: payload });
+                } else {
+                  window.__umamiEvents.push({ type: 'event', name: first, data: second });
+                }
+              }
+            };
+          })();
+        `);
       case 'GET /admin':
         return json(actor === admin ? 200 : 403, {});
       case 'GET /users':

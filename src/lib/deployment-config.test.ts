@@ -34,4 +34,13 @@ describe('Coolify deployment configuration', () => {
     expect(compose).toContain('urn:zitadel:iam:org:projects:roles');
     expect(compose).toContain('urn:zitadel:iam:org:project:${AUTH_GLOBAL_PROJECT_ID}:roles');
   });
+
+  it('passes Umami analytics settings at runtime rather than baking them at build time', () => {
+    expect(compose).toContain('ANALYTICS_ENABLED');
+    expect(compose).toContain('ANALYTICS_UMAMI_SCRIPT_URL');
+    expect(compose).toContain('ANALYTICS_UMAMI_WEBSITE_ID');
+    expect(compose).toContain('ANALYTICS_UMAMI_DOMAINS');
+    expect(compose).not.toContain('NEXT_PUBLIC_ANALYTICS');
+    expect(dockerfile).not.toContain('NEXT_PUBLIC_ANALYTICS');
+  });
 });
