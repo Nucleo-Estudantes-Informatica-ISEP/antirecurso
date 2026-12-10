@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import useSession from '@/hooks/useSession';
 import ProtectedResourceError from '@/components/ProtectedResourceError';
+import { trackEvent } from '@/lib/analytics';
 import { ApiResponseError } from '@/services/apiClient';
 import { requestNoteVisit, toggleNoteLike } from '@/services/noteActions';
 import Note from '@/types/Note';
@@ -34,8 +35,10 @@ const NoteCard: React.FC<NoteCardParams> = ({ note }) => {
   async function handleLikeNote(id: number) {
     try {
       await toggleNoteLike(id, lang);
+      const nextLiked = !isLiked;
       setLikes((cur) => (isLiked ? cur - 1 : cur + 1));
-      setIsLiked((cur) => !cur);
+      setIsLiked(nextLiked);
+      trackEvent('note_liked', { subject_id: note.subject.id, liked: nextLiked });
     } catch (error) {
       await swal(
         t('copy.error_2'),
@@ -50,6 +53,7 @@ const NoteCard: React.FC<NoteCardParams> = ({ note }) => {
     setVisitError(null);
     try {
       const url = await requestNoteVisit(note.id, lang);
+      trackEvent('note_opened', { subject_id: note.subject.id });
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (error) {
       setVisitError(error instanceof ApiResponseError ? error.status : 0);

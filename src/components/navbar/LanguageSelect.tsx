@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useTransition } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useLanguage } from '@/i18n/client';
+import { trackEvent } from '@/lib/analytics';
 import {
   isLang,
   langLabels,
@@ -38,6 +39,7 @@ export default function LanguageSelect() {
       value
     );
     refreshDestination.current = localizedPath(pathname ?? '/', value);
+    trackEvent('language_changed', { from: lang, to: value });
     startTransition(() => router.replace(destination, { scroll: false }));
   }
 

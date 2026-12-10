@@ -1,9 +1,11 @@
 import { LanguageProvider } from '@/i18n/client';
 import { getLanguage } from '@/i18n/server';
 import Topbar from '@/components/navbar/Topbar';
+import { AnalyticsProvider } from '@/components/utils/Analytics';
 import CookieConsent from '@/components/utils/CookieConsent';
 import ThemeProvider from '@/components/utils/Theme/ThemeProvider';
 import { AuthContextProvider } from '@/contexts/AuthContext';
+import { getAnalyticsConfig } from '@/lib/analytics-config';
 import '@/styles/globals.css';
 import { Suspense } from 'react';
 import { Inter } from 'next/font/google';
@@ -21,6 +23,7 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const lang = await getLanguage();
+  const analyticsConfig = getAnalyticsConfig();
   return (
     <html lang={lang} suppressHydrationWarning>
       <body
@@ -29,17 +32,19 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <LanguageProvider lang={lang}>
           <AuthContextProvider>
             <ThemeProvider>
-              <Suspense>
-                <div className="relative flex min-h-screen flex-col">
-                  <Topbar />
-                  <main className="flex-1 flex">
-                    <div className="flex items-stretch w-full min-h-[calc(100vh-4.5rem)]">
-                      {children}
-                    </div>
-                  </main>
-                </div>
-              </Suspense>
-              <CookieConsent />
+              <AnalyticsProvider config={analyticsConfig}>
+                <Suspense>
+                  <div className="relative flex min-h-screen flex-col">
+                    <Topbar />
+                    <main className="flex-1 flex">
+                      <div className="flex items-stretch w-full min-h-[calc(100vh-4.5rem)]">
+                        {children}
+                      </div>
+                    </main>
+                  </div>
+                </Suspense>
+                <CookieConsent />
+              </AnalyticsProvider>
             </ThemeProvider>
           </AuthContextProvider>
         </LanguageProvider>

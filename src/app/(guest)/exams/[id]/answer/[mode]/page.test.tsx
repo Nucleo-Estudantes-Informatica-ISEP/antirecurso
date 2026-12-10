@@ -4,6 +4,8 @@ import { Suspense } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { LanguageProvider } from '@/i18n/client';
 import ExamContextProvider from '@/contexts/ExamContext';
+import { setAnalyticsRuntimeEnabled } from '@/lib/analytics';
+import { writeConsent } from '@/lib/consent';
 import generateExam from '@/services/generateExam';
 import { ApiResponseError } from '@/services/apiClient';
 import swal from 'sweetalert';
@@ -73,6 +75,8 @@ const questions: Question[] = [1, 2].map((id) => ({
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  setAnalyticsRuntimeEnabled(false);
+  delete window.umami;
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   navigation.pathname = '/pt/exams/17/answer/custom';
@@ -240,4 +244,56 @@ it('asks guests to sign in to a protected exam without saying their session expi
   expect(
     new URL(link.getAttribute('href')!, 'https://example.test').searchParams.get('callbackUrl')
   ).toBe('/pt/exams/17/answer/custom?n_of_questions=2&penalizing_factor=0.25&filter=new');
+});
+
+it('tracks exam_started and exam_completed without sending answers or user data', async () => {
+  const track = vi.fn();
+  window.umami = { track };
+  setAnalyticsRuntimeEnabled(true);
+  writeConsent('analytics');
+  vi.mocked(generateExam).mockResolvedValue(questions);
+  vi.mocked(swal).mockResolvedValue(true);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 42, score: 100, passed: true, subject: 'Maths' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+  );
+
+  await act(async () => {
+    render(
+      <LanguageProvider lang="pt">
+        <ExamContextProvider>
+          <Suspense>
+            <Exam params={Promise.resolve({ id: '17', mode: 'custom' })} />
+          </Suspense>
+        </ExamContextProvider>
+      </LanguageProvider>
+    );
+  });
+
+  await screen.findByText('Original question 1');
+  expect(track).toHaveBeenCalledWith('exam_started', {
+    subject_id: 17,
+    mode: 'custom',
+    resumed: false,
+    authenticated: false
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Select A' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Próxima pergunta' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Select A' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Terminar exame' }));
+
+  await waitFor(() =>
+    expect(track).toHaveBeenCalledWith('exam_completed', {
+      subject_id: 17,
+      mode: 'custom',
+      passed: true,
+      authenticated: false
+    })
+  );
 });

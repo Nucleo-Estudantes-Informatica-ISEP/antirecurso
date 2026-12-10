@@ -1,6 +1,7 @@
 import { getMessages } from '@/i18n/server';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
+import Link from '@/i18n/navigation';
 import { pageMetadata } from '@/lib/page-metadata';
 
 export const generateMetadata = () =>
@@ -37,16 +38,27 @@ const CookiePolicy: React.FC = async () => {
               {t('copy.remember_your_preferences_and_provide_personalized_content')}
             </li>
           </ul>
-          <p className="mt-3">
-            {t('copy.antirecurso_only_uses_essential_cookies_to_ensure_it_works_correctly')}
-          </p>
+          <p className="mt-3">{t('policy.cookiesUsageSummary')}</p>
         </>
       )
     },
     {
       title: t('copy.how_can_you_control_cookies'),
-      body: t(
-        'copy.you_can_manage_or_clear_cookies_at_any_time_and_configure_your_browser_to_block_them_'
+      body: (
+        <>
+          <p>
+            {t(
+              'copy.you_can_manage_or_clear_cookies_at_any_time_and_configure_your_browser_to_block_them_'
+            )}
+          </p>
+          <p className="mt-3">
+            {t('policy.manageAnalyticsInPreferences')}{' '}
+            <Link href="/preferences" className="text-primary font-medium hover:underline">
+              {t('auth.appPreferences')}
+            </Link>
+            .
+          </p>
+        </>
       )
     },
     {
