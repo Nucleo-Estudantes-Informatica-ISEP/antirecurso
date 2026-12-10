@@ -10,86 +10,132 @@ async function expectScoreGaugeContained(
   card: Locator,
   expectedResult: string,
   expectedPoints: string,
-  expectedDashOffset: number
+  expectedDashOffset: number,
+  verifyAnimation = true
 ) {
   const gauge = card.locator('.indicator-gauge');
-  const track = card.getByTestId('score-indicator-track');
   const progress = card.getByTestId('score-indicator-progress');
   const result = card.locator('.result');
   const valores = card.locator('.valores');
 
+  await expect(gauge).toBeVisible();
+  await expect(progress).toBeVisible();
+
+  if (verifyAnimation) {
+    const sweep = await progress.evaluate(async (node) => {
+      const style = getComputedStyle(node);
+      const animation = node
+        .getAnimations()
+        .find(
+          (entry): entry is CSSAnimation =>
+            entry instanceof CSSAnimation && entry.animationName === 'indicator-fill'
+        );
+      const keyframes =
+        animation?.effect instanceof KeyframeEffect ? animation.effect.getKeyframes() : [];
+      const initialDashOffset = Number.parseFloat(style.strokeDashoffset);
+      if (animation) {
+        await animation.finished;
+      }
+      return {
+        animationName: style.animationName,
+        animationDuration: style.animationDuration,
+        hasAnimation: Boolean(animation),
+        fromDashOffset: keyframes[0]?.strokeDashoffset
+          ? Number.parseFloat(String(keyframes[0].strokeDashoffset))
+          : null,
+        initialDashOffset,
+        settledDashOffset: Number.parseFloat(getComputedStyle(node).strokeDashoffset)
+      };
+    });
+
+    expect(sweep.animationName).toBe('indicator-fill');
+    expect(sweep.animationDuration).toBe('1.2s');
+    expect(sweep.hasAnimation).toBe(true);
+    expect(sweep.fromDashOffset).toBeCloseTo(100, 1);
+    expect(sweep.initialDashOffset).toBeGreaterThan(expectedDashOffset);
+    expect(sweep.settledDashOffset).toBeCloseTo(expectedDashOffset, 1);
+  } else {
+    await progress.evaluate(async (node) => {
+      await Promise.all(node.getAnimations().map((animation) => animation.finished));
+    });
+  }
+
   await expect(result).toContainText(expectedResult);
   await expect(valores).toContainText(expectedPoints);
 
-  // Wait for the progress sweep animation to settle before reading final paint metrics.
-  await progress.evaluate(async (node) => {
-    await Promise.all(node.getAnimations().map((animation) => animation.finished));
+  const metrics = await card.evaluate((cardEl) => {
+    const svg = cardEl.querySelector<SVGSVGElement>('.indicator-gauge');
+    const trackEl = cardEl.querySelector<SVGPathElement>('[data-testid="score-indicator-track"]');
+    const progressEl = cardEl.querySelector<SVGPathElement>(
+      '[data-testid="score-indicator-progress"]'
+    );
+    const resultEl = cardEl.querySelector<HTMLElement>('.result');
+    const valoresEl = cardEl.querySelector<HTMLElement>('.valores');
+    if (!svg || !trackEl || !progressEl || !resultEl || !valoresEl) return null;
+    const toBox = (rect: DOMRect) => ({
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height
+    });
+    const trackStyle = getComputedStyle(trackEl);
+    const progressStyle = getComputedStyle(progressEl);
+    return {
+      cardBox: toBox(cardEl.getBoundingClientRect()),
+      gaugeBox: toBox(svg.getBoundingClientRect()),
+      trackBox: toBox(trackEl.getBoundingClientRect()),
+      progressBox: toBox(progressEl.getBoundingClientRect()),
+      resultBox: toBox(resultEl.getBoundingClientRect()),
+      valoresBox: toBox(valoresEl.getBoundingClientRect()),
+      track: {
+        visibility: trackStyle.visibility,
+        opacity: Number.parseFloat(trackStyle.opacity),
+        stroke: trackStyle.stroke,
+        strokeWidth: Number.parseFloat(trackStyle.strokeWidth),
+        length: trackEl.getTotalLength()
+      },
+      progress: {
+        visibility: progressStyle.visibility,
+        opacity: Number.parseFloat(progressStyle.opacity),
+        stroke: progressStyle.stroke,
+        strokeWidth: Number.parseFloat(progressStyle.strokeWidth),
+        strokeDashoffset: Number.parseFloat(progressStyle.strokeDashoffset),
+        length: progressEl.getTotalLength()
+      }
+    };
   });
 
-  const [cardBox, gaugeBox, trackBox, progressBox, resultBox, valoresBox, paint] = await Promise.all([
-    card.boundingBox(),
-    gauge.boundingBox(),
-    track.boundingBox(),
-    progress.boundingBox(),
-    result.boundingBox(),
-    valores.boundingBox(),
-    gauge.evaluate((svg) => {
-      const trackEl = svg.querySelector<SVGPathElement>('[data-testid="score-indicator-track"]');
-      const progressEl = svg.querySelector<SVGPathElement>(
-        '[data-testid="score-indicator-progress"]'
-      );
-      if (!trackEl || !progressEl) return null;
-      const trackStyle = getComputedStyle(trackEl);
-      const progressStyle = getComputedStyle(progressEl);
-      return {
-        track: {
-          visibility: trackStyle.visibility,
-          opacity: Number.parseFloat(trackStyle.opacity),
-          stroke: trackStyle.stroke,
-          strokeWidth: Number.parseFloat(trackStyle.strokeWidth),
-          length: trackEl.getTotalLength()
-        },
-        progress: {
-          visibility: progressStyle.visibility,
-          opacity: Number.parseFloat(progressStyle.opacity),
-          stroke: progressStyle.stroke,
-          strokeWidth: Number.parseFloat(progressStyle.strokeWidth),
-          strokeDashoffset: Number.parseFloat(progressStyle.strokeDashoffset),
-          length: progressEl.getTotalLength()
-        }
-      };
-    })
-  ]);
+  expect(metrics).not.toBeNull();
+  if (!metrics) return;
 
-  expect(cardBox).not.toBeNull();
-  expect(gaugeBox).not.toBeNull();
-  expect(trackBox).not.toBeNull();
-  expect(progressBox).not.toBeNull();
-  expect(resultBox).not.toBeNull();
-  expect(valoresBox).not.toBeNull();
-  expect(paint).not.toBeNull();
-
-  if (!cardBox || !gaugeBox || !trackBox || !progressBox || !resultBox || !valoresBox || !paint) {
-    return;
-  }
+  const {
+    cardBox,
+    gaugeBox,
+    trackBox,
+    progressBox,
+    resultBox,
+    valoresBox,
+    track: trackPaint,
+    progress: progressPaint
+  } = metrics;
 
   expect(gaugeBox.width / gaugeBox.height).toBeCloseTo(2, 1);
 
-  expect(paint.track.visibility).toBe('visible');
-  expect(paint.track.opacity).toBeGreaterThan(0);
-  expect(paint.track.stroke).not.toBe('none');
-  expect(paint.track.stroke).not.toBe('rgba(0, 0, 0, 0)');
-  expect(paint.track.strokeWidth).toBeGreaterThan(0);
-  expect(paint.track.length).toBeGreaterThan(0);
+  expect(trackPaint.visibility).toBe('visible');
+  expect(trackPaint.opacity).toBeGreaterThan(0);
+  expect(trackPaint.stroke).not.toBe('none');
+  expect(trackPaint.stroke).not.toBe('rgba(0, 0, 0, 0)');
+  expect(trackPaint.strokeWidth).toBeGreaterThan(0);
+  expect(trackPaint.length).toBeGreaterThan(0);
 
-  expect(paint.progress.visibility).toBe('visible');
-  expect(paint.progress.opacity).toBeGreaterThan(0);
-  expect(paint.progress.stroke).not.toBe('none');
-  expect(paint.progress.stroke).not.toBe('rgba(0, 0, 0, 0)');
-  expect(paint.progress.stroke).not.toBe(paint.track.stroke);
-  expect(paint.progress.strokeWidth).toBeGreaterThan(0);
-  expect(paint.progress.length).toBeGreaterThan(0);
-  expect(paint.progress.strokeDashoffset).toBeCloseTo(expectedDashOffset, 1);
+  expect(progressPaint.visibility).toBe('visible');
+  expect(progressPaint.opacity).toBeGreaterThan(0);
+  expect(progressPaint.stroke).not.toBe('none');
+  expect(progressPaint.stroke).not.toBe('rgba(0, 0, 0, 0)');
+  expect(progressPaint.stroke).not.toBe(trackPaint.stroke);
+  expect(progressPaint.strokeWidth).toBeGreaterThan(0);
+  expect(progressPaint.length).toBeGreaterThan(0);
+  expect(progressPaint.strokeDashoffset).toBeCloseTo(expectedDashOffset, 1);
 
   expect(gaugeBox.x).toBeGreaterThanOrEqual(cardBox.x);
   expect(gaugeBox.x + gaugeBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
@@ -104,6 +150,24 @@ async function expectScoreGaugeContained(
   expect(Math.abs(trackBox.y - progressBox.y)).toBeLessThanOrEqual(1);
   expect(Math.abs(trackBox.width - progressBox.width)).toBeLessThanOrEqual(1);
   expect(Math.abs(trackBox.height - progressBox.height)).toBeLessThanOrEqual(1);
+
+  const scaleX = gaugeBox.width / 320;
+  const scaleY = gaugeBox.height / 160;
+  for (const [pathBox, strokeWidth] of [
+    [trackBox, trackPaint.strokeWidth],
+    [progressBox, progressPaint.strokeWidth]
+  ] as const) {
+    const halfStrokeX = (strokeWidth / 2) * scaleX;
+    const halfStrokeY = (strokeWidth / 2) * scaleY;
+    const pathCenterX = pathBox.x + pathBox.width / 2;
+    expect(Math.abs(pathCenterX - gaugeCenterX)).toBeLessThanOrEqual(1);
+    expect(pathBox.x - halfStrokeX).toBeGreaterThanOrEqual(gaugeBox.x - 0.5);
+    expect(pathBox.x + pathBox.width + halfStrokeX).toBeLessThanOrEqual(
+      gaugeBox.x + gaugeBox.width + 0.5
+    );
+    expect(pathBox.y - halfStrokeY).toBeGreaterThanOrEqual(gaugeBox.y - 0.5);
+    expect(pathBox.y + pathBox.height).toBeLessThanOrEqual(gaugeBox.y + gaugeBox.height + 0.5);
+  }
 
   const centerY = gaugeBox.y + gaugeBox.height;
   const innerRadius = (123 / 320) * gaugeBox.width;
@@ -183,7 +247,7 @@ test('guest browses subjects, completes a random exam and sees the result', asyn
   const resultCard = main.locator('.rounded-xl').first();
   await expectScoreGaugeContained(resultCard, '100 out of 100', '20 points', 0);
   await page.setViewportSize({ width: 320, height: 812 });
-  await expectScoreGaugeContained(resultCard, '100 out of 100', '20 points', 0);
+  await expectScoreGaugeContained(resultCard, '100 out of 100', '20 points', 0, false);
   await page.setViewportSize({ width: 1280, height: 720 });
   await main.getByRole('button', { name: 'Review answers' }).click();
   await expect(
