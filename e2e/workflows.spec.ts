@@ -6,6 +6,31 @@ const subject = 'Web Engineering';
 const picker = '/en/exams/17/answer';
 const question = 'What does HTML describe?';
 
+async function pauseGaugeSweepOnStart(page: Page) {
+  await page.addInitScript(() => {
+    document.addEventListener(
+      'animationstart',
+      (event) => {
+        const target = event.target;
+        if (
+          event.animationName === 'indicator-fill' &&
+          target instanceof SVGPathElement &&
+          target.dataset.testid === 'score-indicator-progress'
+        ) {
+          const animation = target
+            .getAnimations()
+            .find(
+              (entry): entry is CSSAnimation =>
+                entry instanceof CSSAnimation && entry.animationName === 'indicator-fill'
+            );
+          animation?.pause();
+        }
+      },
+      true
+    );
+  });
+}
+
 async function expectScoreGaugeContained(
   card: Locator,
   expectedResult: string,
@@ -22,7 +47,7 @@ async function expectScoreGaugeContained(
   await expect(progress).toBeVisible();
 
   if (verifyAnimation) {
-    const sweep = await progress.evaluate(async (node) => {
+    const sweep = await progress.evaluate((node) => {
       const style = getComputedStyle(node);
       const animation = node
         .getAnimations()
@@ -30,29 +55,40 @@ async function expectScoreGaugeContained(
           (entry): entry is CSSAnimation =>
             entry instanceof CSSAnimation && entry.animationName === 'indicator-fill'
         );
-      const keyframes =
-        animation?.effect instanceof KeyframeEffect ? animation.effect.getKeyframes() : [];
-      const initialDashOffset = Number.parseFloat(style.strokeDashoffset);
-      if (animation) {
-        await animation.finished;
+      if (!animation) {
+        return {
+          animationName: style.animationName,
+          animationDuration: style.animationDuration,
+          hasAnimation: false,
+          startDashOffset: null,
+          midDashOffset: null,
+          settledDashOffset: Number.parseFloat(style.strokeDashoffset)
+        };
       }
+      animation.pause();
+      animation.currentTime = 0;
+      const startDashOffset = Number.parseFloat(getComputedStyle(node).strokeDashoffset);
+      animation.currentTime = 600;
+      const midDashOffset = Number.parseFloat(getComputedStyle(node).strokeDashoffset);
+      animation.finish();
+      const settledDashOffset = Number.parseFloat(getComputedStyle(node).strokeDashoffset);
       return {
         animationName: style.animationName,
         animationDuration: style.animationDuration,
-        hasAnimation: Boolean(animation),
-        fromDashOffset: keyframes[0]?.strokeDashoffset
-          ? Number.parseFloat(String(keyframes[0].strokeDashoffset))
-          : null,
-        initialDashOffset,
-        settledDashOffset: Number.parseFloat(getComputedStyle(node).strokeDashoffset)
+        hasAnimation: true,
+        startDashOffset,
+        midDashOffset,
+        settledDashOffset
       };
     });
 
     expect(sweep.animationName).toBe('indicator-fill');
     expect(sweep.animationDuration).toBe('1.2s');
     expect(sweep.hasAnimation).toBe(true);
-    expect(sweep.fromDashOffset).toBeCloseTo(100, 1);
-    expect(sweep.initialDashOffset).toBeGreaterThan(expectedDashOffset);
+    expect(sweep.startDashOffset).toBeCloseTo(100, 1);
+    expect(sweep.midDashOffset).not.toBeNull();
+    expect(sweep.midDashOffset!).toBeGreaterThan(expectedDashOffset);
+    expect(sweep.midDashOffset!).toBeLessThan(100);
     expect(sweep.settledDashOffset).toBeCloseTo(expectedDashOffset, 1);
   } else {
     await progress.evaluate(async (node) => {
@@ -92,6 +128,7 @@ async function expectScoreGaugeContained(
         opacity: Number.parseFloat(trackStyle.opacity),
         stroke: trackStyle.stroke,
         strokeWidth: Number.parseFloat(trackStyle.strokeWidth),
+        strokeLinecap: trackStyle.strokeLinecap,
         length: trackEl.getTotalLength()
       },
       progress: {
@@ -99,6 +136,7 @@ async function expectScoreGaugeContained(
         opacity: Number.parseFloat(progressStyle.opacity),
         stroke: progressStyle.stroke,
         strokeWidth: Number.parseFloat(progressStyle.strokeWidth),
+        strokeLinecap: progressStyle.strokeLinecap,
         strokeDashoffset: Number.parseFloat(progressStyle.strokeDashoffset),
         length: progressEl.getTotalLength()
       }
@@ -153,12 +191,13 @@ async function expectScoreGaugeContained(
 
   const scaleX = gaugeBox.width / 320;
   const scaleY = gaugeBox.height / 160;
-  for (const [pathBox, strokeWidth] of [
-    [trackBox, trackPaint.strokeWidth],
-    [progressBox, progressPaint.strokeWidth]
+  for (const [pathBox, paint] of [
+    [trackBox, trackPaint],
+    [progressBox, progressPaint]
   ] as const) {
-    const halfStrokeX = (strokeWidth / 2) * scaleX;
-    const halfStrokeY = (strokeWidth / 2) * scaleY;
+    const halfStrokeX = (paint.strokeWidth / 2) * scaleX;
+    const halfStrokeY = (paint.strokeWidth / 2) * scaleY;
+    const capExtendY = paint.strokeLinecap === 'butt' ? 0 : halfStrokeY;
     const pathCenterX = pathBox.x + pathBox.width / 2;
     expect(Math.abs(pathCenterX - gaugeCenterX)).toBeLessThanOrEqual(1);
     expect(pathBox.x - halfStrokeX).toBeGreaterThanOrEqual(gaugeBox.x - 0.5);
@@ -166,22 +205,30 @@ async function expectScoreGaugeContained(
       gaugeBox.x + gaugeBox.width + 0.5
     );
     expect(pathBox.y - halfStrokeY).toBeGreaterThanOrEqual(gaugeBox.y - 0.5);
-    expect(pathBox.y + pathBox.height).toBeLessThanOrEqual(gaugeBox.y + gaugeBox.height + 0.5);
+    expect(pathBox.y + pathBox.height + capExtendY).toBeLessThanOrEqual(
+      gaugeBox.y + gaugeBox.height + 0.5
+    );
   }
 
-  const centerY = gaugeBox.y + gaugeBox.height;
-  const innerRadius = (123 / 320) * gaugeBox.width;
+  const arcCenterY = Math.max(trackBox.y + trackBox.height, progressBox.y + progressBox.height);
+  const innerRadius = Math.min(
+    trackBox.width / 2 - (trackPaint.strokeWidth / 2) * scaleX,
+    trackBox.height - (trackPaint.strokeWidth / 2) * scaleY,
+    progressBox.width / 2 - (progressPaint.strokeWidth / 2) * scaleX,
+    progressBox.height - (progressPaint.strokeWidth / 2) * scaleY
+  );
+  expect(innerRadius).toBeGreaterThan(0);
   for (const labelBox of [resultBox, valoresBox]) {
     const labelCenterX = labelBox.x + labelBox.width / 2;
     expect(Math.abs(labelCenterX - gaugeCenterX)).toBeLessThanOrEqual(2);
-    const topLeftDist = Math.hypot(labelBox.x - gaugeCenterX, centerY - labelBox.y);
+    const topLeftDist = Math.hypot(labelBox.x - gaugeCenterX, arcCenterY - labelBox.y);
     const topRightDist = Math.hypot(
       labelBox.x + labelBox.width - gaugeCenterX,
-      centerY - labelBox.y
+      arcCenterY - labelBox.y
     );
     expect(topLeftDist).toBeLessThan(innerRadius);
     expect(topRightDist).toBeLessThan(innerRadius);
-    expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(centerY + 2);
+    expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(arcCenterY + 2);
   }
 
   expect(resultBox.y + resultBox.height).toBeLessThanOrEqual(valoresBox.y + 1);
@@ -219,6 +266,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('guest browses subjects, completes a random exam and sees the result', async ({ page }) => {
+  await pauseGaugeSweepOnStart(page);
   await page.goto('/en');
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { level: 1 })).toBeVisible();
@@ -404,6 +452,7 @@ for (const scenario of [
   test(`subject stats global average gauge stays centered and unclipped on ${scenario.name}`, async ({
     page
   }) => {
+    await pauseGaugeSweepOnStart(page);
     await page.setViewportSize({ width: scenario.width, height: scenario.height });
     await signIn(page, 'student');
     await page.goto(scenario.path);
