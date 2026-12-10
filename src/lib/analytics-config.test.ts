@@ -65,6 +65,17 @@ describe('resolveAnalyticsConfig', () => {
     ).toBe(false);
   });
 
+  it('disables analytics when a supplied allowlist has no valid hostnames', () => {
+    for (const domains of ['https://staging.example.test', ', ,', 'staging..example.test', 'staging.-example.test']) {
+      expect(resolveAnalyticsConfig({
+        NODE_ENV: 'production',
+        ANALYTICS_UMAMI_SCRIPT_URL: validUrl,
+        ANALYTICS_UMAMI_WEBSITE_ID: validId,
+        ANALYTICS_UMAMI_DOMAINS: domains
+      }).enabled).toBe(false);
+    }
+  });
+
   it('rejects insecure or malformed script URLs and website IDs', () => {
     for (const badUrl of [
       '',

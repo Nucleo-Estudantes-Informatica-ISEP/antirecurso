@@ -224,11 +224,13 @@ createServer(async (request, response) => {
       case 'GET /umami/script.js':
         response.writeHead(200, {
           'content-type': 'application/javascript; charset=utf-8',
-          'cache-control': 'no-store'
+          'cache-control': 'no-store',
+          'access-control-allow-origin': '*'
         });
         return response.end(`
           (function () {
             var website = document.currentScript.dataset.websiteId;
+            var credentials = document.currentScript.dataset.fetchCredentials || 'omit';
             window.__umamiEvents = window.__umamiEvents || [];
             window.umami = {
               track: function (first, second) {
@@ -246,7 +248,7 @@ createServer(async (request, response) => {
                 window.__umamiEvents.push(payload);
                 return fetch('/api/umami-test/collect', {
                   method: 'POST',
-                  credentials: 'omit',
+                  credentials: credentials,
                   keepalive: true,
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ type: 'event', payload: payload })

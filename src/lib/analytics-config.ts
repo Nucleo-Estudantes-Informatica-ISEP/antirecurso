@@ -13,7 +13,7 @@ const DISABLED_CONFIG: AnalyticsConfig = {
 };
 
 const WEBSITE_ID_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
-const DOMAIN_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$/;
+const DOMAIN_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 function parseScriptUrl(raw: string | undefined, allowLoopbackHttp: boolean): string | null {
   const trimmed = raw?.trim();
@@ -51,7 +51,7 @@ function parseDomains(raw: string | undefined): string | null {
   const valid = trimmed
     .split(',')
     .map((entry) => entry.trim().toLowerCase())
-    .filter((entry) => DOMAIN_PATTERN.test(entry));
+    .filter((entry) => entry.length <= 253 && entry.split('.').every((label) => DOMAIN_LABEL_PATTERN.test(label)));
 
   return valid.length ? valid.join(',') : null;
 }
@@ -68,13 +68,15 @@ export function resolveAnalyticsConfig(
 
   const scriptUrl = parseScriptUrl(env.ANALYTICS_UMAMI_SCRIPT_URL, explicitEnabled);
   const websiteId = parseWebsiteId(env.ANALYTICS_UMAMI_WEBSITE_ID);
-  if (!scriptUrl || !websiteId) return DISABLED_CONFIG;
+  const rawDomains = env.ANALYTICS_UMAMI_DOMAINS?.trim();
+  const domains = parseDomains(rawDomains);
+  if (!scriptUrl || !websiteId || (rawDomains && !domains)) return DISABLED_CONFIG;
 
   return {
     enabled: true,
     scriptUrl,
     websiteId,
-    domains: parseDomains(env.ANALYTICS_UMAMI_DOMAINS)
+    domains
   };
 }
 

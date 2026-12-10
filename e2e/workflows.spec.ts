@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { encode } from 'next-auth/jwt';
+import { signIn } from './session';
 
 const subject = 'Web Engineering';
 const picker = '/en/exams/17/answer';
@@ -256,32 +255,6 @@ async function expectScoreGaugeContained(
   }
 
   expect(resultBox.y + resultBox.height).toBeLessThanOrEqual(valoresBox.y + 1);
-}
-
-async function signIn(page: Page, role: 'student' | 'admin') {
-  const secret = process.env.E2E_SESSION_SECRET;
-  if (!secret) throw new Error('Playwright did not initialize the session secret');
-  const value = await encode({
-    secret,
-    maxAge: 600,
-    token: {
-      sub: role,
-      name: role === 'student' ? 'Practice Student' : 'Practice Admin',
-      accessToken: role + ':' + randomUUID(),
-      accessTokenExpiresAt: Date.now() + 600_000,
-      authNeiRoles: role === 'admin' ? ['admin'] : []
-    }
-  });
-  await page.context().addCookies([
-    {
-      name: '__Secure-next-auth.session-token',
-      value,
-      // Chromium requires a secure URL to seed this cookie and sends it on loopback HTTP.
-      url: 'https://localhost:43188',
-      secure: true,
-      httpOnly: true
-    }
-  ]);
 }
 
 test.beforeEach(async ({ page }) => {

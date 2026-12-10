@@ -29,7 +29,7 @@ export default defineConfig({
         AUTH_ISSUER_URL: apiURL,
         AUTH_CLIENT_ID: 'e2e',
         ANALYTICS_ENABLED: 'true',
-        ANALYTICS_UMAMI_SCRIPT_URL: `${apiURL}/umami/script.js`,
+        ANALYTICS_UMAMI_SCRIPT_URL: 'http://localhost:43189/umami/script.js',
         ANALYTICS_UMAMI_WEBSITE_ID: '00000000-0000-4000-8000-000000000082'
       }
     }

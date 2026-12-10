@@ -1,4 +1,5 @@
 import { expect, test, type Request } from '@playwright/test';
+import { sessionCookieName, signIn } from './session';
 
 interface RecordedUmamiCall {
   website: string;
@@ -66,6 +67,7 @@ test('loads Umami after consent, tracks sanitized page views and exam events, an
       ? {
           defer: el.defer,
           async: el.async,
+          crossOrigin: el.crossOrigin,
           referrerPolicy: el.referrerPolicy,
           websiteId: el.dataset.websiteId,
           autoTrack: el.dataset.autoTrack,
@@ -77,6 +79,7 @@ test('loads Umami after consent, tracks sanitized page views and exam events, an
   expect(scriptAttrs).toEqual({
     defer: true,
     async: true,
+    crossOrigin: 'anonymous',
     referrerPolicy: 'no-referrer',
     websiteId: '00000000-0000-4000-8000-000000000082',
     autoTrack: 'false',
@@ -209,4 +212,31 @@ test('preserves a consented exam start while Umami loads and limits collector re
     expect(request.method()).toBe('POST');
     expect(await request.headerValue('referer')).toBe(`${origin}/`);
   }
+});
+
+test('omits the signed-in session cookie from the tracker download and collector POST', async ({ page }) => {
+  await signIn(page, 'student');
+  await page.addInitScript(() => localStorage.setItem('@AntiRecurso:consent', 'analytics'));
+
+  const session = page.waitForResponse('**/api/auth/session');
+  const tracker = page.waitForRequest('**/umami/script.js');
+  const collector = page.waitForRequest('**/api/umami-test/collect');
+  await page.goto('/en/about');
+
+  const sessionResponse = await session;
+  expect(sessionResponse.ok()).toBe(true);
+  expect(await sessionResponse.json()).toMatchObject({ user: { name: 'Practice Student' } });
+  expect(Boolean((await sessionResponse.request().headerValue('cookie'))?.includes(`${sessionCookieName}=`))).toBe(true);
+
+  const trackerRequest = await tracker;
+  const collectorRequest = await collector;
+  const app = new URL(page.url());
+  const trackerUrl = new URL(trackerRequest.url());
+  // Cookie scope ignores ports, so this fixture would send the session cookie without anonymous CORS.
+  expect(trackerUrl.hostname).toBe(app.hostname);
+  expect(trackerUrl.origin).not.toBe(app.origin);
+  expect(trackerRequest.method()).toBe('GET');
+  expect(collectorRequest.method()).toBe('POST');
+  expect(await trackerRequest.headerValue('cookie')).toBeNull();
+  expect(await collectorRequest.headerValue('cookie')).toBeNull();
 });

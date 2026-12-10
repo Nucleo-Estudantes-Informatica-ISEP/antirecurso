@@ -31,16 +31,27 @@ interface AnalyticsProviderProps {
 
 export function AnalyticsProvider({ config, children }: AnalyticsProviderProps) {
   const pathname = usePathname();
+  const [browserOrigin, setBrowserOrigin] = useState<string | null>(null);
   const [consent, setConsent] = useState<ConsentState>('unset');
   const [scriptLoaded, setScriptLoaded] = useState(false);
   const lastTrackedPathRef = useRef<string | null>(null);
 
+  // Anonymous CORS omits cookies for cross-origin scripts only.
+  const analyticsConfigured = config.enabled && Boolean(
+    browserOrigin && config.scriptUrl && config.websiteId &&
+    new URL(config.scriptUrl).origin !== browserOrigin
+  );
+
   useEffect(() => {
-    setAnalyticsRuntimeEnabled(config.enabled);
+    setBrowserOrigin(window.location.origin);
+  }, []);
+
+  useEffect(() => {
+    setAnalyticsRuntimeEnabled(analyticsConfigured);
     return () => {
       setAnalyticsRuntimeEnabled(false);
     };
-  }, [config.enabled]);
+  }, [analyticsConfigured]);
 
   useEffect(() => {
     setConsent(readConsent());
@@ -50,7 +61,7 @@ export function AnalyticsProvider({ config, children }: AnalyticsProviderProps) 
     });
   }, []);
 
-  const active = config.enabled && Boolean(config.scriptUrl && config.websiteId) && hasAnalyticsConsent(consent);
+  const active = analyticsConfigured && hasAnalyticsConsent(consent);
 
   useEffect(() => {
     if (!active || !config.scriptUrl || !config.websiteId) {
@@ -75,12 +86,14 @@ export function AnalyticsProvider({ config, children }: AnalyticsProviderProps) 
     script.src = config.scriptUrl;
     script.async = true;
     script.defer = true;
+    script.crossOrigin = 'anonymous';
     script.referrerPolicy = 'no-referrer';
     script.dataset.antirecursoAnalytics = 'umami';
     script.dataset.websiteId = config.websiteId;
     script.dataset.autoTrack = 'false';
     script.dataset.excludeSearch = 'true';
     script.dataset.doNotTrack = 'true';
+    script.dataset.fetchCredentials = 'omit';
     if (config.domains) {
       script.dataset.domains = config.domains;
     }
@@ -113,7 +126,7 @@ export function AnalyticsProvider({ config, children }: AnalyticsProviderProps) 
   }, [active, scriptLoaded, pathname]);
 
   return (
-    <AnalyticsConfiguredContext.Provider value={config.enabled}>
+    <AnalyticsConfiguredContext.Provider value={analyticsConfigured}>
       {children}
     </AnalyticsConfiguredContext.Provider>
   );

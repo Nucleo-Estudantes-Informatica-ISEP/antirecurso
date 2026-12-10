@@ -35,6 +35,18 @@ afterEach(() => {
 });
 
 describe('AnalyticsProvider', () => {
+  it('refuses to download a same-origin tracker even with saved consent', () => {
+    writeConsent('analytics');
+    render(
+      <AnalyticsProvider config={{ ...enabledConfig, scriptUrl: `${window.location.origin}/script.js` }}>
+        <div />
+      </AnalyticsProvider>
+    );
+
+    expect(document.querySelector('script[data-antirecurso-analytics]')).toBeNull();
+    expect(trackEvent('note_opened', { subject_id: 17 })).toBe(false);
+  });
+
   it('does not inject the Umami script when disabled or without consent', () => {
     writeConsent('analytics');
     const first = render(
@@ -75,11 +87,13 @@ describe('AnalyticsProvider', () => {
     expect(script?.src).toBe(enabledConfig.scriptUrl);
     expect(script?.defer).toBe(true);
     expect(script?.async).toBe(true);
+    expect(script?.crossOrigin).toBe('anonymous');
     expect(script?.referrerPolicy).toBe('no-referrer');
     expect(script?.dataset.websiteId).toBe(enabledConfig.websiteId);
     expect(script?.dataset.autoTrack).toBe('false');
     expect(script?.dataset.excludeSearch).toBe('true');
     expect(script?.dataset.doNotTrack).toBe('true');
+    expect(script?.dataset.fetchCredentials).toBe('omit');
     expect(script?.dataset.domains).toBe(enabledConfig.domains);
 
     act(() => {
