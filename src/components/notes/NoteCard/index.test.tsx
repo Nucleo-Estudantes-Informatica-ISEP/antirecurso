@@ -47,11 +47,13 @@ afterEach(() => {
   localStorage.clear();
   setAnalyticsRuntimeEnabled(false);
   delete window.umami;
+  history.replaceState(null, '', '/');
   vi.restoreAllMocks();
 });
 
 describe('NoteCard analytics', () => {
   it('ignores a second like click until the first request settles', async () => {
+    history.replaceState(null, '', '/en/notes/17');
     let finishToggle = () => {};
     const pending = new Promise<void>((resolve) => {
       finishToggle = resolve;
@@ -77,12 +79,16 @@ describe('NoteCard analytics', () => {
     expect(button).toBeDisabled();
     expect(track).not.toHaveBeenCalled();
 
+    history.replaceState(null, '', '/en/login');
     finishToggle();
     const likedButton = await screen.findByRole('button', { name: '3' });
     expect(likedButton).toBeEnabled();
     expect(track).toHaveBeenCalledTimes(1);
-    expect(track.mock.calls[0][0]({}).data.liked).toBe(true);
+    expect(track.mock.calls[0][0]({})).toMatchObject({
+      url: '/en/notes/17', name: 'note_liked', data: { subject_id: 17, liked: true }
+    });
 
+    history.replaceState(null, '', '/en/notes/17');
     fireEvent.click(likedButton);
     expect(await screen.findByRole('button', { name: '2' })).toBeEnabled();
     expect(track).toHaveBeenCalledTimes(2);
@@ -90,6 +96,7 @@ describe('NoteCard analytics', () => {
   });
 
   it('tracks note_opened and note_liked with only subject_id and liked state', async () => {
+    history.replaceState(null, '', '/en/notes/17');
     const track = vi.fn();
     window.umami = { track };
     setAnalyticsRuntimeEnabled(true);
@@ -105,9 +112,10 @@ describe('NoteCard analytics', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'View study notes' }));
+    history.replaceState(null, '', '/en/about');
     await waitFor(() => expect(track).toHaveBeenCalledTimes(1));
     expect(track.mock.calls[0][0]({})).toMatchObject({
-      name: 'note_opened', data: { subject_id: 17 }
+      url: '/en/notes/17', name: 'note_opened', data: { subject_id: 17 }
     });
     expect(openSpy).toHaveBeenCalledWith(
       'https://files.example.test/signed?token=secret',
@@ -115,6 +123,7 @@ describe('NoteCard analytics', () => {
       'noopener,noreferrer'
     );
 
+    history.replaceState(null, '', '/en/notes/17');
     fireEvent.click(screen.getByRole('button', { name: '2' }));
     await waitFor(() => expect(track).toHaveBeenCalledTimes(2));
     expect(track.mock.calls[1][0]({})).toMatchObject({

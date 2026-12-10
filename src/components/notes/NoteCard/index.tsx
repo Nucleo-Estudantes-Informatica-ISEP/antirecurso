@@ -36,6 +36,7 @@ const NoteCard: React.FC<NoteCardParams> = ({ note }) => {
 
   async function handleLikeNote(id: number) {
     if (likePending.current) return;
+    const pathname = window.location.pathname;
     likePending.current = true;
     setLiking(true);
     try {
@@ -43,7 +44,7 @@ const NoteCard: React.FC<NoteCardParams> = ({ note }) => {
       const nextLiked = !isLiked;
       setLikes((cur) => cur + (nextLiked ? 1 : -1));
       setIsLiked(nextLiked);
-      trackEvent('note_liked', { subject_id: note.subject.id, liked: nextLiked });
+      trackEvent('note_liked', { subject_id: note.subject.id, liked: nextLiked }, pathname);
     } catch (error) {
       await swal(
         t('copy.error_2'),
@@ -57,11 +58,12 @@ const NoteCard: React.FC<NoteCardParams> = ({ note }) => {
   }
 
   async function handleVisitNote(note: Note) {
+    const pathname = window.location.pathname;
     setVisiting(true);
     setVisitError(null);
     try {
       const url = await requestNoteVisit(note.id, lang);
-      trackEvent('note_opened', { subject_id: note.subject.id });
+      trackEvent('note_opened', { subject_id: note.subject.id }, pathname);
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (error) {
       setVisitError(error instanceof ApiResponseError ? error.status : 0);

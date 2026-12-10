@@ -184,11 +184,12 @@ export function trackPageView(pathname: string): boolean {
 
 export function trackEvent<K extends AnalyticsEventName>(
   name: K,
-  payload: AnalyticsEventMap[K]
+  payload: AnalyticsEventMap[K],
+  pathname?: string
 ): boolean {
   if (!canTrack()) return false;
 
-  const url = sanitizeAnalyticsPath(window.location.pathname);
+  const url = sanitizeAnalyticsPath(pathname ?? window.location.pathname);
   const sanitized = sanitizeEventPayload(name, payload);
   if (!url || !sanitized) return false;
 

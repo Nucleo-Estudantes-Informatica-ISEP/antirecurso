@@ -83,6 +83,7 @@ describe('trackPageView and trackEvent', () => {
 
     writeConsent('essential');
     trackPageView('/en/exams');
+    expect(trackEvent('note_opened', { subject_id: 17 }, '/en/notes/17')).toBe(false);
     expect(track).not.toHaveBeenCalled();
   });
 
