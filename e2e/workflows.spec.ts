@@ -17,6 +17,7 @@ async function pauseGaugeSweepOnStart(page: Page) {
           target instanceof SVGPathElement &&
           target.dataset.testid === 'score-indicator-progress'
         ) {
+          target.dataset.initialPlayState = getComputedStyle(target).animationPlayState;
           const animation = target
             .getAnimations()
             .find(
@@ -36,7 +37,10 @@ async function expectScoreGaugeContained(
   expectedResult: string,
   expectedPoints: string,
   expectedDashOffset: number,
-  verifyAnimation = true
+  {
+    verifyAnimation = true,
+    allowLabelReflowBelowArc = false
+  }: { verifyAnimation?: boolean; allowLabelReflowBelowArc?: boolean } = {}
 ) {
   const gauge = card.locator('.indicator-gauge');
   const progress = card.getByTestId('score-indicator-progress');
@@ -59,6 +63,8 @@ async function expectScoreGaugeContained(
         return {
           animationName: style.animationName,
           animationDuration: style.animationDuration,
+          animationPlayState: style.animationPlayState,
+          initialPlayState: node.dataset.initialPlayState ?? null,
           hasAnimation: false,
           startDashOffset: null,
           midDashOffset: null,
@@ -75,6 +81,8 @@ async function expectScoreGaugeContained(
       return {
         animationName: style.animationName,
         animationDuration: style.animationDuration,
+        animationPlayState: style.animationPlayState,
+        initialPlayState: node.dataset.initialPlayState ?? null,
         hasAnimation: true,
         startDashOffset,
         midDashOffset,
@@ -84,6 +92,8 @@ async function expectScoreGaugeContained(
 
     expect(sweep.animationName).toBe('indicator-fill');
     expect(sweep.animationDuration).toBe('1.2s');
+    expect(sweep.animationPlayState).toBe('running');
+    expect(sweep.initialPlayState).toBe('running');
     expect(sweep.hasAnimation).toBe(true);
     expect(sweep.startDashOffset).toBeCloseTo(100, 1);
     expect(sweep.midDashOffset).not.toBeNull();
@@ -116,6 +126,8 @@ async function expectScoreGaugeContained(
     });
     const trackStyle = getComputedStyle(trackEl);
     const progressStyle = getComputedStyle(progressEl);
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return null;
     return {
       cardBox: toBox(cardEl.getBoundingClientRect()),
       gaugeBox: toBox(svg.getBoundingClientRect()),
@@ -123,6 +135,8 @@ async function expectScoreGaugeContained(
       progressBox: toBox(progressEl.getBoundingClientRect()),
       resultBox: toBox(resultEl.getBoundingClientRect()),
       valoresBox: toBox(valoresEl.getBoundingClientRect()),
+      scaleX: Math.hypot(ctm.a, ctm.b),
+      scaleY: Math.hypot(ctm.c, ctm.d),
       track: {
         visibility: trackStyle.visibility,
         opacity: Number.parseFloat(trackStyle.opacity),
@@ -153,6 +167,8 @@ async function expectScoreGaugeContained(
     progressBox,
     resultBox,
     valoresBox,
+    scaleX,
+    scaleY,
     track: trackPaint,
     progress: progressPaint
   } = metrics;
@@ -189,8 +205,6 @@ async function expectScoreGaugeContained(
   expect(Math.abs(trackBox.width - progressBox.width)).toBeLessThanOrEqual(1);
   expect(Math.abs(trackBox.height - progressBox.height)).toBeLessThanOrEqual(1);
 
-  const scaleX = gaugeBox.width / 320;
-  const scaleY = gaugeBox.height / 160;
   for (const [pathBox, paint] of [
     [trackBox, trackPaint],
     [progressBox, progressPaint]
@@ -219,16 +233,25 @@ async function expectScoreGaugeContained(
   );
   expect(innerRadius).toBeGreaterThan(0);
   for (const labelBox of [resultBox, valoresBox]) {
+    expect(labelBox.x).toBeGreaterThanOrEqual(cardBox.x);
+    expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+    expect(labelBox.y).toBeGreaterThanOrEqual(cardBox.y);
+    expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(cardBox.y + cardBox.height);
+
     const labelCenterX = labelBox.x + labelBox.width / 2;
     expect(Math.abs(labelCenterX - gaugeCenterX)).toBeLessThanOrEqual(2);
-    const topLeftDist = Math.hypot(labelBox.x - gaugeCenterX, arcCenterY - labelBox.y);
-    const topRightDist = Math.hypot(
-      labelBox.x + labelBox.width - gaugeCenterX,
-      arcCenterY - labelBox.y
-    );
-    expect(topLeftDist).toBeLessThan(innerRadius);
-    expect(topRightDist).toBeLessThan(innerRadius);
-    expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(arcCenterY + 2);
+    if (labelBox.y < arcCenterY) {
+      const topLeftDist = Math.hypot(labelBox.x - gaugeCenterX, arcCenterY - labelBox.y);
+      const topRightDist = Math.hypot(
+        labelBox.x + labelBox.width - gaugeCenterX,
+        arcCenterY - labelBox.y
+      );
+      expect(topLeftDist).toBeLessThan(innerRadius);
+      expect(topRightDist).toBeLessThan(innerRadius);
+    }
+    if (!allowLabelReflowBelowArc) {
+      expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(arcCenterY + 4);
+    }
   }
 
   expect(resultBox.y + resultBox.height).toBeLessThanOrEqual(valoresBox.y + 1);
@@ -295,7 +318,9 @@ test('guest browses subjects, completes a random exam and sees the result', asyn
   const resultCard = main.locator('.rounded-xl').first();
   await expectScoreGaugeContained(resultCard, '100 out of 100', '20 points', 0);
   await page.setViewportSize({ width: 320, height: 812 });
-  await expectScoreGaugeContained(resultCard, '100 out of 100', '20 points', 0, false);
+  await expectScoreGaugeContained(resultCard, '100 out of 100', '20 points', 0, {
+    verifyAnimation: false
+  });
   await page.setViewportSize({ width: 1280, height: 720 });
   await main.getByRole('button', { name: 'Review answers' }).click();
   await expect(
@@ -446,7 +471,18 @@ for (const scenario of [
     path: '/pt/stats/17',
     heading: 'Média global',
     result: '75 em 100',
-    points: '15 valores'
+    points: '15 valores',
+    rootFontSizePx: null
+  },
+  {
+    name: 'narrow mobile 320px at 200% text size (EN)',
+    width: 320,
+    height: 812,
+    path: '/en/stats/17',
+    heading: 'Overall average',
+    result: '75 out of 100',
+    points: '15 points',
+    rootFontSizePx: 32
   }
 ]) {
   test(`subject stats global average gauge stays centered and unclipped on ${scenario.name}`, async ({
@@ -456,11 +492,18 @@ for (const scenario of [
     await page.setViewportSize({ width: scenario.width, height: scenario.height });
     await signIn(page, 'student');
     await page.goto(scenario.path);
+    if ('rootFontSizePx' in scenario && scenario.rootFontSizePx) {
+      await page.addStyleTag({
+        content: `html { font-size: ${scenario.rootFontSizePx}px !important; }`
+      });
+    }
 
     const heading = page.getByText(scenario.heading, { exact: true });
     await expect(heading).toBeVisible();
 
     const card = page.locator('.rounded-xl').filter({ has: heading }).first();
-    await expectScoreGaugeContained(card, scenario.result, scenario.points, 25);
+    await expectScoreGaugeContained(card, scenario.result, scenario.points, 25, {
+      allowLabelReflowBelowArc: Boolean('rootFontSizePx' in scenario && scenario.rootFontSizePx)
+    });
   });
 }

@@ -1,10 +1,8 @@
 .indicator {
   position: relative;
   width: 100%;
-  aspect-ratio: 2 / 1;
   margin: 0 auto;
   padding: 0;
-  overflow: hidden;
   container-type: inline-size;
 }
 
@@ -15,7 +13,8 @@
 .indicator-gauge {
   display: block;
   width: 100%;
-  height: 100%;
+  aspect-ratio: 2 / 1;
+  overflow: hidden;
 }
 
 .indicator-track {
@@ -28,30 +27,28 @@
 }
 
 .indicator-labels {
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
+  max-width: 62cqi;
+  margin: -20cqi auto 0;
   gap: 1.5cqi;
   padding-bottom: 1cqi;
   text-align: center;
   line-height: 1.1;
+  overflow-wrap: break-word;
   font-variant-numeric: tabular-nums;
-  pointer-events: none;
 }
 
 .indicator span.result {
-  white-space: nowrap;
   font-size: clamp(0.6875rem, 5cqi, 1rem);
   font-weight: 500;
   color: hsl(var(--muted-foreground));
 }
 
 .indicator span.valores {
-  white-space: nowrap;
   font-size: clamp(0.75rem, 6cqi, 1.2rem);
   color: hsl(var(--primary));
 }
