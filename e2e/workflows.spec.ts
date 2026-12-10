@@ -51,6 +51,7 @@ async function expectScoreGaugeContained(
   await expect(progress).toBeVisible();
 
   if (verifyAnimation) {
+    await expect(progress).toHaveAttribute('data-initial-play-state', 'running');
     const sweep = await progress.evaluate((node) => {
       const style = getComputedStyle(node);
       const animation = node
@@ -492,16 +493,40 @@ for (const scenario of [
     await page.setViewportSize({ width: scenario.width, height: scenario.height });
     await signIn(page, 'student');
     await page.goto(scenario.path);
-    if ('rootFontSizePx' in scenario && scenario.rootFontSizePx) {
-      await page.addStyleTag({
-        content: `html { font-size: ${scenario.rootFontSizePx}px !important; }`
-      });
-    }
 
     const heading = page.getByText(scenario.heading, { exact: true });
     await expect(heading).toBeVisible();
 
     const card = page.locator('.rounded-xl').filter({ has: heading }).first();
+    const readLabelFontSizes = () =>
+      card.evaluate((cardEl) => {
+        const resultEl = cardEl.querySelector<HTMLElement>('.result');
+        const scoreEl = cardEl.querySelector<HTMLElement>('.result span:first-child');
+        const valoresEl = cardEl.querySelector<HTMLElement>('.valores');
+        if (!resultEl || !scoreEl || !valoresEl) return null;
+        return {
+          result: Number.parseFloat(getComputedStyle(resultEl).fontSize),
+          score: Number.parseFloat(getComputedStyle(scoreEl).fontSize),
+          valores: Number.parseFloat(getComputedStyle(valoresEl).fontSize)
+        };
+      });
+
+    if ('rootFontSizePx' in scenario && scenario.rootFontSizePx) {
+      await expect(card.locator('.result')).toBeVisible();
+      const baseSizes = await readLabelFontSizes();
+      expect(baseSizes).not.toBeNull();
+      await page.addStyleTag({
+        content: `html { font-size: ${scenario.rootFontSizePx}px !important; }`
+      });
+      const enlargedSizes = await readLabelFontSizes();
+      expect(enlargedSizes).not.toBeNull();
+      if (baseSizes && enlargedSizes) {
+        expect(enlargedSizes.result / baseSizes.result).toBeCloseTo(2, 2);
+        expect(enlargedSizes.score / baseSizes.score).toBeCloseTo(2, 2);
+        expect(enlargedSizes.valores / baseSizes.valores).toBeCloseTo(2, 2);
+      }
+    }
+
     await expectScoreGaugeContained(card, scenario.result, scenario.points, 25, {
       allowLabelReflowBelowArc: Boolean('rootFontSizePx' in scenario && scenario.rootFontSizePx)
     });

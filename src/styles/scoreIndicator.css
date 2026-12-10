@@ -33,7 +33,7 @@
   align-items: center;
   justify-content: flex-end;
   max-width: 62cqi;
-  margin: -20cqi auto 0;
+  margin: -21cqi auto 0;
   gap: 1.5cqi;
   padding-bottom: 1cqi;
   text-align: center;
@@ -43,25 +43,39 @@
 }
 
 .indicator span.result {
-  font-size: clamp(0.6875rem, 5cqi, 1rem);
+  font-size: 1rem;
   font-weight: 500;
   color: hsl(var(--muted-foreground));
 }
 
 .indicator span.valores {
-  font-size: clamp(0.75rem, 6cqi, 1.2rem);
+  font-size: 1.2rem;
   color: hsl(var(--primary));
 }
 
 .indicator span.result span:nth-child(1) {
   font-weight: 700;
-  font-size: clamp(1.25rem, 10.5cqi, 2.2rem);
+  font-size: 2.1rem;
   line-height: 1;
   color: hsl(var(--foreground));
 }
 
 .indicator span.valores span:nth-child(1) {
   font-weight: 700;
+}
+
+@container (max-width: 260px) {
+  .indicator span.result {
+    font-size: 0.75rem;
+  }
+
+  .indicator span.valores {
+    font-size: 0.875rem;
+  }
+
+  .indicator span.result span:nth-child(1) {
+    font-size: 1.35rem;
+  }
 }
 
 @keyframes indicator-fill {
