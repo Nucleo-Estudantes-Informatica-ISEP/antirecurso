@@ -276,11 +276,10 @@ it('tracks exam_started and exam_completed without sending answers or user data'
   });
 
   await screen.findByText('Original question 1');
-  expect(track).toHaveBeenCalledWith('exam_started', {
-    subject_id: 17,
-    mode: 'custom',
-    resumed: false,
-    authenticated: false
+  expect(track).toHaveBeenCalledTimes(1);
+  expect(track.mock.calls[0][0]({})).toMatchObject({
+    name: 'exam_started',
+    data: { subject_id: 17, mode: 'custom', resumed: false, authenticated: false }
   });
 
   fireEvent.click(screen.getByRole('button', { name: 'Select A' }));
@@ -288,12 +287,9 @@ it('tracks exam_started and exam_completed without sending answers or user data'
   fireEvent.click(await screen.findByRole('button', { name: 'Select A' }));
   fireEvent.click(screen.getByRole('button', { name: 'Terminar exame' }));
 
-  await waitFor(() =>
-    expect(track).toHaveBeenCalledWith('exam_completed', {
-      subject_id: 17,
-      mode: 'custom',
-      passed: true,
-      authenticated: false
-    })
-  );
+  await waitFor(() => expect(track).toHaveBeenCalledTimes(2));
+  expect(track.mock.calls[1][0]({})).toMatchObject({
+    name: 'exam_completed',
+    data: { subject_id: 17, mode: 'custom', passed: true, authenticated: false }
+  });
 });

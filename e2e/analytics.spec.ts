@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 
 interface RecordedUmamiCall {
-  type: 'pageview' | 'event';
-  payload?: { url?: string; hostname?: string };
+  website: string;
+  hostname: string;
+  url: string;
   name?: string;
   data?: Record<string, unknown>;
 }
@@ -42,7 +43,11 @@ test('never loads analytics before consent or with legacy essential-only confirm
 test('loads Umami after consent, tracks sanitized page views and exam events, and stops on opt-out', async ({
   page
 }) => {
-  await page.goto('/en?oauth_code=secret-should-not-leak');
+  const { origin, hostname } = new URL(test.info().project.use.baseURL!);
+  await page.goto('/en?oauth_code=secret-should-not-leak#private', {
+    referer: `${origin}/en/exams/42/review?token=private-referrer`
+  });
+  expect(await page.evaluate(() => document.referrer)).toContain('/en/exams/42/review');
   const banner = page.getByRole('region', { name: 'Cookies' });
   await expect(banner).toBeVisible();
 
@@ -60,6 +65,7 @@ test('loads Umami after consent, tracks sanitized page views and exam events, an
       ? {
           defer: el.defer,
           async: el.async,
+          referrerPolicy: el.referrerPolicy,
           websiteId: el.dataset.websiteId,
           autoTrack: el.dataset.autoTrack,
           excludeSearch: el.dataset.excludeSearch,
@@ -70,6 +76,7 @@ test('loads Umami after consent, tracks sanitized page views and exam events, an
   expect(scriptAttrs).toEqual({
     defer: true,
     async: true,
+    referrerPolicy: 'no-referrer',
     websiteId: '00000000-0000-4000-8000-000000000082',
     autoTrack: 'false',
     excludeSearch: 'true',
@@ -101,23 +108,41 @@ test('loads Umami after consent, tracks sanitized page views and exam events, an
     () => (window as unknown as { __umamiEvents?: RecordedUmamiCall[] }).__umamiEvents ?? []
   );
 
-  const pageviews = events
-    .filter((entry) => entry.type === 'pageview')
-    .map((entry) => entry.payload?.url);
+  const common = { website: '00000000-0000-4000-8000-000000000082', hostname };
+  const pageviews = events.filter((entry) => !entry.name).map((entry) => entry.url);
   expect(pageviews).toContain('/en');
   expect(pageviews).toContain('/en/exams');
   expect(pageviews).toContain('/en/exams/[id]/points');
-  expect(pageviews.every((url) => typeof url === 'string' && !url.includes('secret'))).toBe(true);
+  expect(events).toContainEqual({ ...common, url: '/en' });
+  for (const payload of events) {
+    expect(payload.url).not.toMatch(/[?#]/);
+    expect(payload).not.toHaveProperty('referrer');
+    expect(payload).not.toHaveProperty('title');
+  }
 
   expect(events).toContainEqual({
-    type: 'event',
+    ...common,
+    url: '/en/exams/17/answer/default',
     name: 'exam_started',
     data: { subject_id: 17, mode: 'default', resumed: false, authenticated: false }
   });
   expect(events).toContainEqual({
-    type: 'event',
+    ...common,
+    url: '/en/exams/17/answer/default',
     name: 'exam_completed',
     data: { subject_id: 17, mode: 'default', passed: true, authenticated: false }
+  });
+
+  await page.getByRole('combobox', { name: 'Language' }).selectOption('pt');
+  await expect(page).toHaveURL('/pt/exams/17/points');
+  const languageEvents = await page.evaluate(
+    () => (window as unknown as { __umamiEvents?: RecordedUmamiCall[] }).__umamiEvents ?? []
+  );
+  expect(languageEvents).toContainEqual({
+    ...common,
+    url: '/en/exams/[id]/points',
+    name: 'language_changed',
+    data: { from: 'en', to: 'pt' }
   });
 
   // Revoking consent in preferences removes the script and halts further tracking.

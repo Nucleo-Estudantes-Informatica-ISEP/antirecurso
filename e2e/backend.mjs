@@ -228,15 +228,22 @@ createServer(async (request, response) => {
         });
         return response.end(`
           (function () {
+            var website = document.currentScript.dataset.websiteId;
             window.__umamiEvents = window.__umamiEvents || [];
             window.umami = {
               track: function (first, second) {
-                if (typeof first === 'function') {
-                  var payload = first({ url: window.location.pathname, hostname: window.location.hostname });
-                  window.__umamiEvents.push({ type: 'pageview', payload: payload });
-                } else {
-                  window.__umamiEvents.push({ type: 'event', name: first, data: second });
-                }
+                var location = window.location;
+                var defaults = {
+                  website: website,
+                  hostname: location.hostname,
+                  url: location.pathname + location.search + location.hash,
+                  referrer: document.referrer,
+                  title: document.title
+                };
+                var payload = typeof first === 'function'
+                  ? first(defaults)
+                  : Object.assign(defaults, { name: first, data: second });
+                window.__umamiEvents.push(payload);
               }
             };
           })();

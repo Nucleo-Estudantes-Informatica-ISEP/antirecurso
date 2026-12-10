@@ -32,6 +32,8 @@
   "preferences.theme": "Theme",
   "preferences.analytics": "Usage analytics",
   "preferences.analyticsDescription": "Allow anonymous, cookieless Umami page views and feature metrics. No personal data, tokens, or exam answers are sent.",
+  "consent.saveFailed": "Your browser couldn't save your analytics preference.",
+  "consent.revokeFailed": "Your browser couldn't save your analytics preference. Analytics is off for this page. Clear this site's stored data to keep it off after a reload.",
   "preferences.analyticsDisabledEnvironment": "Analytics is disabled in this environment.",
   "consent.bannerAnalytics": "We use essential cookies to run AntiRecurso and optional, cookieless analytics to measure page views and feature usage without collecting personal data or exam answers.",
   "consent.essentialOnly": "Essential only",

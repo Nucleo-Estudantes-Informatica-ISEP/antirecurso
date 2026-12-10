@@ -42,6 +42,7 @@ const disabledConfig = {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   localStorage.clear();
   document.querySelectorAll('script[data-antirecurso-analytics]').forEach((el) => el.remove());
   delete window.umami;
@@ -91,5 +92,23 @@ describe('CookieConsent', () => {
     expect(screen.queryByRole('button', { name: 'Accept analytics' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     expect(readConsent()).toBe('essential');
+  });
+
+  it('keeps analytics off and reports when opt-in cannot be saved', () => {
+    vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new Error('SecurityError');
+    });
+    render(
+      <LanguageProvider lang="en">
+        <AnalyticsProvider config={enabledConfig}>
+          <CookieConsent />
+        </AnalyticsProvider>
+      </LanguageProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept analytics' }));
+    expect(screen.getByRole('alert')).toHaveTextContent("Your browser couldn't save your analytics preference.");
+    expect(screen.getByRole('button', { name: 'Essential only' })).toBeVisible();
+    expect(document.querySelector('script[data-antirecurso-analytics]')).toBeNull();
   });
 });

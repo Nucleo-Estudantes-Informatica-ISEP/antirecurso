@@ -12,6 +12,7 @@ export default function AnalyticsPreference() {
   const t = useMessages();
   const analyticsConfigured = useAnalyticsConfigured();
   const [checked, setChecked] = useState(false);
+  const [saveError, setSaveError] = useState<'enable' | 'disable' | null>(null);
 
   useEffect(() => {
     setChecked(hasAnalyticsConsent(readConsent()));
@@ -19,8 +20,8 @@ export default function AnalyticsPreference() {
   }, []);
 
   function handleChange(nextChecked: boolean) {
-    setChecked(nextChecked);
-    writeConsent(nextChecked ? 'analytics' : 'essential');
+    const saved = writeConsent(nextChecked ? 'analytics' : 'essential');
+    setSaveError(saved ? null : nextChecked ? 'enable' : 'disable');
   }
 
   return (
@@ -41,6 +42,11 @@ export default function AnalyticsPreference() {
             t('preferences.analyticsDisabledEnvironment')
           )}
         </p>
+        {saveError && (
+          <p role="alert" className="text-sm text-destructive">
+            {t(saveError === 'disable' ? 'consent.revokeFailed' : 'consent.saveFailed')}
+          </p>
+        )}
       </div>
       <Switch.Root
         id={id}

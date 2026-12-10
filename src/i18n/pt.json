@@ -32,6 +32,8 @@
   "preferences.theme": "Tema",
   "preferences.analytics": "Análise de utilização",
   "preferences.analyticsDescription": "Permitir métricas anónimas e sem cookies (Umami) de páginas visitadas e funcionalidades. Nunca enviamos dados pessoais, tokens nem respostas de exames.",
+  "consent.saveFailed": "O teu navegador não conseguiu guardar a tua preferência de análise de utilização.",
+  "consent.revokeFailed": "O teu navegador não conseguiu guardar a tua preferência de análise de utilização. A análise está desativada nesta página. Limpa os dados guardados deste site para a manter desativada depois de recarregares a página.",
   "preferences.analyticsDisabledEnvironment": "A análise está desativada neste ambiente.",
   "consent.bannerAnalytics": "Usamos cookies essenciais para o AntiRecurso funcionar e análise opcional sem cookies para medir visitas e utilização de funcionalidades, sem recolher dados pessoais nem respostas de exames.",
   "consent.essentialOnly": "Apenas essenciais",

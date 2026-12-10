@@ -6,13 +6,23 @@ import {
   sanitizeAnalyticsPath,
   setAnalyticsRuntimeEnabled,
   trackEvent,
-  trackPageView
+  trackPageView,
+  type UmamiTracker
 } from './analytics';
+
+const trackerDefaults = {
+  website: 'id',
+  hostname: 'antirecurso.nei-isep.org',
+  url: '/en/exams/42/review?token=secret#private',
+  referrer: 'https://antirecurso.nei-isep.org/en/exams/41/points',
+  title: 'Private exam result'
+};
 
 afterEach(() => {
   localStorage.clear();
   setAnalyticsRuntimeEnabled(false);
   delete window.umami;
+  history.replaceState(null, '', '/');
   vi.restoreAllMocks();
 });
 
@@ -34,7 +44,9 @@ describe('sanitizeAnalyticsPath', () => {
       '/pt/register',
       '/en/reset-password/verify',
       '/pt/account/resolve',
-      '/pt/conta/resolver'
+      '/pt/conta/resolver',
+      '/en/exams/17/answer/session-token',
+      '/en/unknown/private-identifier'
     ]) {
       expect(sanitizeAnalyticsPath(excluded)).toBeNull();
     }
@@ -43,6 +55,7 @@ describe('sanitizeAnalyticsPath', () => {
   it('masks private exam attempt identifiers on points and review routes', () => {
     expect(sanitizeAnalyticsPath('/en/exams/42/review')).toBe('/en/exams/[id]/review');
     expect(sanitizeAnalyticsPath('/pt/exams/99/points')).toBe('/pt/exams/[id]/points');
+    expect(sanitizeAnalyticsPath('/en/exams/opaque-attempt-id/review')).toBe('/en/exams/[id]/review');
   });
 
   it('preserves public subject routes', () => {
@@ -74,15 +87,16 @@ describe('trackPageView and trackEvent', () => {
   });
 
   it('tracks sanitized pageviews when runtime is enabled and consent is granted', () => {
-    const track = vi.fn();
+    const track = vi.fn<UmamiTracker['track']>();
     window.umami = { track };
     setAnalyticsRuntimeEnabled(true);
     writeConsent('analytics');
 
     expect(trackPageView('/en/exams/42/review?token=secret')).toBe(true);
     expect(track).toHaveBeenCalledTimes(1);
-    const updater = track.mock.calls[0][0] as (props: Record<string, unknown>) => Record<string, unknown>;
-    expect(updater({ website: 'id', hostname: 'antirecurso.nei-isep.org', url: '/raw' })).toEqual({
+    expect(track.mock.calls[0][0]).toBeTypeOf('function');
+    const updater = track.mock.calls[0][0];
+    expect(updater(trackerDefaults)).toEqual({
       website: 'id',
       hostname: 'antirecurso.nei-isep.org',
       url: '/en/exams/[id]/review'
@@ -97,6 +111,7 @@ describe('trackPageView and trackEvent', () => {
     window.umami = { track };
     setAnalyticsRuntimeEnabled(true);
     writeConsent('analytics');
+    history.replaceState(null, '', trackerDefaults.url);
 
     trackEvent('exam_completed', {
       subject_id: 17,
@@ -108,12 +123,18 @@ describe('trackPageView and trackEvent', () => {
       answers: [{ question_id: 1, selected_option: 'A' }]
     } as never);
 
-    expect(track).toHaveBeenCalledWith('exam_completed', {
-      subject_id: 17,
-      mode: 'default',
-      passed: true,
-      authenticated: false
+    expect(track.mock.calls[0][0]).toBeTypeOf('function');
+    expect(track.mock.calls[0][0](trackerDefaults)).toEqual({
+      website: 'id',
+      hostname: 'antirecurso.nei-isep.org',
+      url: '/en/exams/[id]/review',
+      name: 'exam_completed',
+      data: { subject_id: 17, mode: 'default', passed: true, authenticated: false }
     });
+
+    history.replaceState(null, '', '/en/admin/users');
+    expect(trackEvent('language_changed', { from: 'en', to: 'pt' })).toBe(false);
+    expect(track).toHaveBeenCalledTimes(1);
   });
 
   it('silently ignores tracker errors so product flows never break', () => {

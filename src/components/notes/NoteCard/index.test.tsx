@@ -51,6 +51,41 @@ afterEach(() => {
 });
 
 describe('NoteCard analytics', () => {
+  it('ignores a second like click until the first request settles', async () => {
+    const pending = Promise.withResolvers<void>();
+    const toggleNoteLikeMock = vi.mocked(toggleNoteLike);
+    toggleNoteLikeMock.mockClear().mockReturnValueOnce(pending.promise);
+    toggleNoteLikeMock.mockResolvedValue(undefined);
+    const track = vi.fn();
+    window.umami = { track };
+    setAnalyticsRuntimeEnabled(true);
+    writeConsent('analytics');
+
+    render(
+      <LanguageProvider lang="en">
+        <NoteCard note={sampleNote} />
+      </LanguageProvider>
+    );
+
+    const button = screen.getByRole('button', { name: '2' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(toggleNoteLikeMock).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
+    expect(track).not.toHaveBeenCalled();
+
+    pending.resolve();
+    const likedButton = await screen.findByRole('button', { name: '3' });
+    expect(likedButton).toBeEnabled();
+    expect(track).toHaveBeenCalledTimes(1);
+    expect(track.mock.calls[0][0]({}).data.liked).toBe(true);
+
+    fireEvent.click(likedButton);
+    expect(await screen.findByRole('button', { name: '2' })).toBeEnabled();
+    expect(track).toHaveBeenCalledTimes(2);
+    expect(track.mock.calls[1][0]({}).data.liked).toBe(false);
+  });
+
   it('tracks note_opened and note_liked with only subject_id and liked state', async () => {
     const track = vi.fn();
     window.umami = { track };
@@ -67,11 +102,10 @@ describe('NoteCard analytics', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'View study notes' }));
-    await waitFor(() =>
-      expect(track).toHaveBeenCalledWith('note_opened', {
-        subject_id: 17
-      })
-    );
+    await waitFor(() => expect(track).toHaveBeenCalledTimes(1));
+    expect(track.mock.calls[0][0]({})).toMatchObject({
+      name: 'note_opened', data: { subject_id: 17 }
+    });
     expect(openSpy).toHaveBeenCalledWith(
       'https://files.example.test/signed?token=secret',
       '_blank',
@@ -79,11 +113,9 @@ describe('NoteCard analytics', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: '2' }));
-    await waitFor(() =>
-      expect(track).toHaveBeenCalledWith('note_liked', {
-        subject_id: 17,
-        liked: true
-      })
-    );
+    await waitFor(() => expect(track).toHaveBeenCalledTimes(2));
+    expect(track.mock.calls[1][0]({})).toMatchObject({
+      name: 'note_liked', data: { subject_id: 17, liked: true }
+    });
   });
 });

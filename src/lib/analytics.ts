@@ -4,11 +4,17 @@ import { hasAnalyticsConsent, readConsent } from './consent';
 export type AnalyticsPrimitive = string | number | boolean;
 export type AnalyticsEventData = Record<string, AnalyticsPrimitive>;
 
+interface UmamiPageContext {
+  website: string;
+  hostname: string;
+}
+
 export interface UmamiTracker {
-  track: {
-    (updater: (props: Record<string, unknown>) => Record<string, unknown>): void;
-    (eventName: string, data?: AnalyticsEventData): void;
-  };
+  track: (buildPayload: (props: UmamiPageContext) => UmamiPageContext & {
+    url: string;
+    name?: AnalyticsEventName;
+    data?: AnalyticsEventData;
+  }) => void;
 }
 
 declare global {
@@ -45,15 +51,10 @@ export interface AnalyticsEventMap {
 
 export type AnalyticsEventName = keyof AnalyticsEventMap;
 
-const EXCLUDED_ROUTE_PREFIXES = [
-  '/api',
-  '/admin',
-  '/login',
-  '/register',
-  '/reset-password',
-  '/account',
-  '/conta'
-];
+const ALLOWED_STATIC_PATHS = new Set([
+  '/', '/about', '/changelog', '/cookie-policy', '/exams', '/notes', '/preferences',
+  '/privacy-policy', '/profile', '/scoreboard'
+]);
 
 const ALLOWED_EXAM_MODES = new Set(['default', 'realistic', 'new', 'wrong', 'hard', 'custom']);
 const ALLOWED_LANGS = new Set(['pt', 'en']);
@@ -75,15 +76,17 @@ export function sanitizeAnalyticsPath(rawPath: string): string | null {
   const normalized = withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') : '/';
   const bare = withoutLang(normalized);
 
-  if (EXCLUDED_ROUTE_PREFIXES.some((prefix) => bare === prefix || bare.startsWith(`${prefix}/`))) {
-    return null;
+  if (ALLOWED_STATIC_PATHS.has(bare) || /^\/(?:notes|scoreboard|stats)\/\d+$/.test(bare)) {
+    return normalized;
   }
 
-  return normalized.replace(
-    /^(\/(?:pt|en))?\/exams\/\d+\/(review|points)$/,
-    (_match, langPrefix: string | undefined, segment: string) =>
-      `${langPrefix ?? ''}/exams/[id]/${segment}`
-  );
+  const examAnswer = bare.match(/^\/exams\/\d+\/answer(?:\/([^/]+))?$/);
+  if (examAnswer && (!examAnswer[1] || ALLOWED_EXAM_MODES.has(examAnswer[1]))) {
+    return normalized;
+  }
+
+  const privateExam = normalized.match(/^(\/(?:pt|en))?\/exams\/[^/]+\/(review|points)$/);
+  return privateExam ? `${privateExam[1] ?? ''}/exams/[id]/${privateExam[2]}` : null;
 }
 
 function sanitizeEventPayload<K extends AnalyticsEventName>(
@@ -146,7 +149,7 @@ export function trackPageView(pathname: string): boolean {
   if (!sanitizedPath) return false;
 
   try {
-    tracker.track((props) => ({ ...props, url: sanitizedPath }));
+    tracker.track(({ website, hostname }) => ({ website, hostname, url: sanitizedPath }));
     return true;
   } catch {
     return false;
@@ -160,11 +163,12 @@ export function trackEvent<K extends AnalyticsEventName>(
   const tracker = getActiveTracker();
   if (!tracker) return false;
 
+  const url = sanitizeAnalyticsPath(window.location.pathname);
   const sanitized = sanitizeEventPayload(name, payload);
-  if (!sanitized) return false;
+  if (!url || !sanitized) return false;
 
   try {
-    tracker.track(name, sanitized);
+    tracker.track(({ website, hostname }) => ({ website, hostname, url, name, data: sanitized }));
     return true;
   } catch {
     return false;

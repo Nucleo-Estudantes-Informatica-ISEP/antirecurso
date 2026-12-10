@@ -3,11 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import type { AnalyticsConfig } from '@/lib/analytics-config';
-import {
-  sanitizeAnalyticsPath,
-  setAnalyticsRuntimeEnabled,
-  trackPageView
-} from '@/lib/analytics';
+import { setAnalyticsRuntimeEnabled, trackPageView } from '@/lib/analytics';
 import {
   hasAnalyticsConsent,
   readConsent,
@@ -70,6 +66,7 @@ export function AnalyticsProvider({ config, children }: AnalyticsProviderProps) 
     script.src = config.scriptUrl;
     script.async = true;
     script.defer = true;
+    script.referrerPolicy = 'no-referrer';
     script.dataset.antirecursoAnalytics = 'umami';
     script.dataset.websiteId = config.websiteId;
     script.dataset.autoTrack = 'false';
@@ -98,14 +95,8 @@ export function AnalyticsProvider({ config, children }: AnalyticsProviderProps) 
   }, [active, config.scriptUrl, config.websiteId, config.domains]);
 
   useEffect(() => {
-    if (!active || !scriptLoaded || !pathname) return;
-
-    const sanitized = sanitizeAnalyticsPath(pathname);
-    if (!sanitized || sanitized === lastTrackedPathRef.current) return;
-
-    if (trackPageView(sanitized)) {
-      lastTrackedPathRef.current = sanitized;
-    }
+    if (!active || !scriptLoaded || !pathname || pathname === lastTrackedPathRef.current) return;
+    lastTrackedPathRef.current = trackPageView(pathname) ? pathname : null;
   }, [active, scriptLoaded, pathname]);
 
   return (

@@ -103,6 +103,10 @@ it('tracks language_changed only when analytics is enabled and consented', () =>
 
   writeConsent('analytics');
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'en' } });
-  expect(track).toHaveBeenCalledWith('language_changed', { from: 'pt', to: 'en' });
+  expect(track).toHaveBeenCalledTimes(1);
+  expect(track.mock.calls[0][0]({})).toMatchObject({
+    name: 'language_changed',
+    data: { from: 'pt', to: 'en' }
+  });
   view.unmount();
 });

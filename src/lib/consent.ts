@@ -4,6 +4,7 @@ export type ConsentState = 'unset' | 'essential' | 'analytics';
 export type ConsentChoice = 'essential' | 'analytics';
 
 const CONSENT_CHANGE_EVENT = 'antirecurso:consent-change';
+let revokedForPage = false;
 
 function normalizeStoredConsent(raw: string | null): ConsentState {
   if (raw === 'analytics') return 'analytics';
@@ -14,6 +15,7 @@ function normalizeStoredConsent(raw: string | null): ConsentState {
 
 export function readConsent(): ConsentState {
   if (typeof window === 'undefined') return 'unset';
+  if (revokedForPage) return 'essential';
   try {
     return normalizeStoredConsent(window.localStorage.getItem(config.localStorage.consent));
   } catch {
@@ -21,14 +23,19 @@ export function readConsent(): ConsentState {
   }
 }
 
-export function writeConsent(choice: ConsentChoice): void {
-  if (typeof window === 'undefined') return;
+export function writeConsent(choice: ConsentChoice): boolean {
+  if (typeof window === 'undefined') return false;
+  let saved = false;
   try {
     window.localStorage.setItem(config.localStorage.consent, choice);
+    revokedForPage = false;
+    saved = true;
   } catch {
-    // Ignore storage write failures in restricted browser modes.
+    // Keep an unreadable or stale stored opt-in from overriding a revocation on this page.
+    if (choice === 'essential') revokedForPage = true;
   }
-  window.dispatchEvent(new CustomEvent<ConsentChoice>(CONSENT_CHANGE_EVENT, { detail: choice }));
+  window.dispatchEvent(new Event(CONSENT_CHANGE_EVENT));
+  return saved;
 }
 
 export function hasAnalyticsConsent(state: ConsentState): boolean {
@@ -38,10 +45,7 @@ export function hasAnalyticsConsent(state: ConsentState): boolean {
 export function subscribeConsent(listener: (state: ConsentState) => void): () => void {
   if (typeof window === 'undefined') return () => {};
 
-  const handleCustom = (event: Event) => {
-    const detail = (event as CustomEvent<ConsentChoice>).detail;
-    listener(detail === 'analytics' || detail === 'essential' ? detail : readConsent());
-  };
+  const handleCustom = () => listener(readConsent());
 
   const handleStorage = (event: StorageEvent) => {
     if (event.key === null || event.key === config.localStorage.consent) {

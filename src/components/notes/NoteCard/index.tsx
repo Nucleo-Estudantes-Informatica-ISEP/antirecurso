@@ -14,7 +14,7 @@ import { requestNoteVisit, toggleNoteLike } from '@/services/noteActions';
 import Note from '@/types/Note';
 import { motion } from 'framer-motion';
 import { Eye, ExternalLink, FileText, Heart } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import swal from 'sweetalert';
 
 interface NoteCardParams {
@@ -29,14 +29,19 @@ const NoteCard: React.FC<NoteCardParams> = ({ note }) => {
   const [visiting, setVisiting] = useState(false);
   const [likes, setLikes] = useState(note.likes);
   const [isLiked, setIsLiked] = useState(note.is_liked);
+  const [liking, setLiking] = useState(false);
+  const likePending = useRef(false);
 
   const { user } = useSession();
 
   async function handleLikeNote(id: number) {
+    if (likePending.current) return;
+    likePending.current = true;
+    setLiking(true);
     try {
       await toggleNoteLike(id, lang);
       const nextLiked = !isLiked;
-      setLikes((cur) => (isLiked ? cur - 1 : cur + 1));
+      setLikes((cur) => cur + (nextLiked ? 1 : -1));
       setIsLiked(nextLiked);
       trackEvent('note_liked', { subject_id: note.subject.id, liked: nextLiked });
     } catch (error) {
@@ -45,6 +50,9 @@ const NoteCard: React.FC<NoteCardParams> = ({ note }) => {
         error instanceof Error ? error.message : t('copy.could_not_like_the_study_notes'),
         'error'
       );
+    } finally {
+      likePending.current = false;
+      setLiking(false);
     }
   }
 
@@ -129,6 +137,7 @@ const NoteCard: React.FC<NoteCardParams> = ({ note }) => {
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={liking}
                 onClick={() => handleLikeNote(note.id)}
                 className="h-8 px-2 text-muted-foreground"
               >

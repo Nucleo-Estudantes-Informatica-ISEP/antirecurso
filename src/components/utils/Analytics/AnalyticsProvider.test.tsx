@@ -74,6 +74,7 @@ describe('AnalyticsProvider', () => {
     expect(script?.src).toBe(enabledConfig.scriptUrl);
     expect(script?.defer).toBe(true);
     expect(script?.async).toBe(true);
+    expect(script?.referrerPolicy).toBe('no-referrer');
     expect(script?.dataset.websiteId).toBe(enabledConfig.websiteId);
     expect(script?.dataset.autoTrack).toBe('false');
     expect(script?.dataset.excludeSearch).toBe('true');
@@ -107,13 +108,21 @@ describe('AnalyticsProvider', () => {
     expect(updater({})).toEqual({ url: '/en/exams/[id]/review' });
 
     // Navigating to an admin route sends no pageview.
-    navigation.pathname = '/en/admin/users';
+    navigation.pathname = '/en/login';
     view.rerender(
       <AnalyticsProvider config={enabledConfig}>
         <div />
       </AnalyticsProvider>
     );
     expect(track).toHaveBeenCalledTimes(2);
+
+    navigation.pathname = '/en/exams/42/review';
+    view.rerender(
+      <AnalyticsProvider config={enabledConfig}>
+        <div />
+      </AnalyticsProvider>
+    );
+    expect(track).toHaveBeenCalledTimes(3);
 
     // Revoking consent removes the script and clears window.umami immediately.
     act(() => {
