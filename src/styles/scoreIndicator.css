@@ -65,6 +65,15 @@
   font-weight: 700;
 }
 
+@container (max-width: 11rem) {
+  .indicator-labels {
+    min-height: 0;
+    max-width: 100%;
+    margin-top: 0.5rem;
+    padding-bottom: 0;
+  }
+}
+
 @keyframes indicator-fill {
   0% {
     stroke-dashoffset: 100;

@@ -493,13 +493,37 @@ for (const scenario of [
     heading: 'Overall average',
     result: '75 out of 100',
     points: '15 points',
-    rootFontSizePx: 32
+    rootFontSizePx: 32,
+    overrideAverageGrade: null
+  },
+  {
+    name: 'narrow desktop 1024px at 200% text size with 100 score (EN)',
+    width: 1024,
+    height: 800,
+    path: '/en/stats/17',
+    heading: 'Overall average',
+    result: '100 out of 100',
+    points: '20 points',
+    rootFontSizePx: 32,
+    overrideAverageGrade: 100
   }
 ]) {
   test(`subject stats global average gauge stays centered and unclipped on ${scenario.name}`, async ({
     page
   }) => {
     await pauseGaugeSweepOnStart(page);
+    const overrideAverageGrade =
+      'overrideAverageGrade' in scenario ? (scenario.overrideAverageGrade ?? null) : null;
+    if (overrideAverageGrade !== null) {
+      await page.route('**/api/protected/subjects/17/stats', async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        await route.fulfill({
+          response,
+          json: { ...body, average_grade: overrideAverageGrade }
+        });
+      });
+    }
     await page.setViewportSize({ width: scenario.width, height: scenario.height });
     await signIn(page, 'student');
     await page.goto(scenario.path);
@@ -537,7 +561,8 @@ for (const scenario of [
       }
     }
 
-    await expectScoreGaugeContained(card, scenario.result, scenario.points, 25, {
+    const expectedDashOffset = overrideAverageGrade !== null ? 100 - overrideAverageGrade : 25;
+    await expectScoreGaugeContained(card, scenario.result, scenario.points, expectedDashOffset, {
       allowLabelReflowBelowArc: Boolean('rootFontSizePx' in scenario && scenario.rootFontSizePx)
     });
   });
