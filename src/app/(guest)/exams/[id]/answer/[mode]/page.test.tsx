@@ -77,6 +77,7 @@ afterEach(() => {
   localStorage.clear();
   setAnalyticsRuntimeEnabled(false);
   delete window.umami;
+  history.replaceState(null, '', '/');
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   navigation.pathname = '/pt/exams/17/answer/custom';
@@ -246,22 +247,25 @@ it('asks guests to sign in to a protected exam without saying their session expi
   ).toBe('/pt/exams/17/answer/custom?n_of_questions=2&penalizing_factor=0.25&filter=new');
 });
 
-it('tracks exam_started and exam_completed without sending answers or user data', async () => {
+it('tracks sanitized exam events on the originating page when requests finish after navigation', async () => {
+  const examPath = '/pt/exams/17/answer/custom';
+  history.replaceState(null, '', `${examPath}?filter=new#question`);
   const track = vi.fn();
   window.umami = { track };
   setAnalyticsRuntimeEnabled(true);
   writeConsent('analytics');
-  vi.mocked(generateExam).mockResolvedValue(questions);
+  let finishGeneration: (result: Question[]) => void = () => {};
+  const pendingGeneration = new Promise<Question[]>((resolve) => {
+    finishGeneration = resolve;
+  });
+  vi.mocked(generateExam).mockReturnValue(pendingGeneration);
   vi.mocked(swal).mockResolvedValue(true);
-  vi.stubGlobal(
-    'fetch',
-    vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ id: 42, score: 100, passed: true, subject: 'Maths' }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' }
-      })
-    )
-  );
+  let finishSubmission: (response: Response) => void = () => {};
+  const pendingSubmission = new Promise<Response>((resolve) => {
+    finishSubmission = resolve;
+  });
+  const fetch = vi.fn().mockReturnValue(pendingSubmission);
+  vi.stubGlobal('fetch', fetch);
 
   await act(async () => {
     render(
@@ -275,20 +279,33 @@ it('tracks exam_started and exam_completed without sending answers or user data'
     );
   });
 
+  await waitFor(() => expect(generateExam).toHaveBeenCalled());
+  history.replaceState(null, '', '/en/exams/17/answer/custom');
+  finishGeneration(questions);
   await screen.findByText('Original question 1');
   expect(track).toHaveBeenCalledTimes(1);
   expect(track.mock.calls[0][0]({})).toMatchObject({
+    url: examPath,
     name: 'exam_started',
     data: { subject_id: 17, mode: 'custom', resumed: false, authenticated: false }
   });
 
+  history.replaceState(null, '', examPath);
   fireEvent.click(screen.getByRole('button', { name: 'Select A' }));
   fireEvent.click(screen.getByRole('button', { name: 'Próxima pergunta' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Select A' }));
   fireEvent.click(screen.getByRole('button', { name: 'Terminar exame' }));
 
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  history.replaceState(null, '', '/pt/login');
+  finishSubmission(new Response(JSON.stringify({ id: 42, score: 100, passed: true, subject: 'Maths' }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' }
+  }));
+
   await waitFor(() => expect(track).toHaveBeenCalledTimes(2));
   expect(track.mock.calls[1][0]({})).toMatchObject({
+    url: examPath,
     name: 'exam_completed',
     data: { subject_id: 17, mode: 'custom', passed: true, authenticated: false }
   });

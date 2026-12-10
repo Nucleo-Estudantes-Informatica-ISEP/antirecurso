@@ -104,6 +104,7 @@ const Exam: React.FC<ExamPageProps> = ({ params }) => {
   async function handleConfirm() {
     if (isSubmitting || submissionError !== null) return;
 
+    const pathname = window.location.pathname;
     removeEventListener();
 
     const data = {
@@ -146,7 +147,7 @@ const Exam: React.FC<ExamPageProps> = ({ params }) => {
         mode: resolvedParams.mode,
         passed: Boolean(result?.passed),
         authenticated: Boolean(session.token)
-      });
+      }, pathname);
 
       // Clear saved state
       try {
@@ -179,6 +180,7 @@ const Exam: React.FC<ExamPageProps> = ({ params }) => {
   useEffect(() => {
     if (session.isLoading) return;
 
+    const pathname = window.location.pathname;
     let active = true;
 
     const examKey = `${resolvedParams.id}-${resolvedParams.mode}`;
@@ -292,7 +294,7 @@ const Exam: React.FC<ExamPageProps> = ({ params }) => {
               mode: resolvedParams.mode,
               resumed: true,
               authenticated: Boolean(session.token)
-            });
+            }, pathname);
             return;
           }
 
@@ -317,7 +319,7 @@ const Exam: React.FC<ExamPageProps> = ({ params }) => {
           mode: resolvedParams.mode,
           resumed: false,
           authenticated: Boolean(session.token)
-        });
+        }, pathname);
       } catch (error) {
         if (!active) return;
         if (
