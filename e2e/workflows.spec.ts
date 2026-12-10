@@ -484,6 +484,16 @@ for (const scenario of [
     result: '75 out of 100',
     points: '15 points',
     rootFontSizePx: 32
+  },
+  {
+    name: 'mobile 375px at 200% text size (EN)',
+    width: 375,
+    height: 812,
+    path: '/en/stats/17',
+    heading: 'Overall average',
+    result: '75 out of 100',
+    points: '15 points',
+    rootFontSizePx: 32
   }
 ]) {
   test(`subject stats global average gauge stays centered and unclipped on ${scenario.name}`, async ({
