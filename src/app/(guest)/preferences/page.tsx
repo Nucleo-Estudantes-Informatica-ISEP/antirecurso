@@ -1,6 +1,7 @@
 import LanguageSelect from '@/components/navbar/LanguageSelect';
 import AccountDataSettings from '@/components/profile/AccountDataSettings';
 import { Card, CardContent } from '@/components/ui/card';
+import AnalyticsPreference from '@/components/utils/Analytics/AnalyticsPreference';
 import ThemeChanger from '@/components/utils/Theme/ThemeChanger';
 import { getMessages } from '@/i18n/server';
 
@@ -20,6 +21,7 @@ export default async function PreferencesPage() {
             <span>{t('preferences.theme')}</span>
             <ThemeChanger />
           </div>
+          <AnalyticsPreference />
         </CardContent>
       </Card>
       <AccountDataSettings />

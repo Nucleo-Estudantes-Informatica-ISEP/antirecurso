@@ -11,6 +11,7 @@ import Link, { useRouter } from '@/i18n/navigation';
 import swal from 'sweetalert';
 
 import { ExamContext } from '@/contexts/ExamContext';
+import { trackEvent } from '@/lib/analytics';
 import generateExam from '@/services/generateExam';
 import { apiFetch, ApiResponseError, throwApiResponseError } from '@/services/apiClient';
 import {
@@ -103,6 +104,7 @@ const Exam: React.FC<ExamPageProps> = ({ params }) => {
   async function handleConfirm() {
     if (isSubmitting || submissionError !== null) return;
 
+    const pathname = window.location.pathname;
     removeEventListener();
 
     const data = {
@@ -138,7 +140,14 @@ const Exam: React.FC<ExamPageProps> = ({ params }) => {
     }
 
     if (res.status === 200) {
-      setExamResult(await res.json());
+      const result = await res.json();
+      setExamResult(result);
+      trackEvent('exam_completed', {
+        subject_id: Number.parseInt(resolvedParams.id, 10),
+        mode: resolvedParams.mode,
+        passed: Boolean(result?.passed),
+        authenticated: Boolean(session.token)
+      }, pathname);
 
       // Clear saved state
       try {
@@ -171,6 +180,7 @@ const Exam: React.FC<ExamPageProps> = ({ params }) => {
   useEffect(() => {
     if (session.isLoading) return;
 
+    const pathname = window.location.pathname;
     let active = true;
 
     const examKey = `${resolvedParams.id}-${resolvedParams.mode}`;
@@ -279,6 +289,12 @@ const Exam: React.FC<ExamPageProps> = ({ params }) => {
             setAnswers(new Map<number, string>(resumeState.answers));
             setExamTime(resumeState.time);
             pendingResumeRef.current = null;
+            trackEvent('exam_started', {
+              subject_id: subjectId,
+              mode: resolvedParams.mode,
+              resumed: true,
+              authenticated: Boolean(session.token)
+            }, pathname);
             return;
           }
 
@@ -298,6 +314,12 @@ const Exam: React.FC<ExamPageProps> = ({ params }) => {
 
         setQuestions(orderedQuestions);
         setExamTime(0);
+        trackEvent('exam_started', {
+          subject_id: subjectId,
+          mode: resolvedParams.mode,
+          resumed: false,
+          authenticated: Boolean(session.token)
+        }, pathname);
       } catch (error) {
         if (!active) return;
         if (

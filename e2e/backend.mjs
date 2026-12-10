@@ -221,6 +221,42 @@ createServer(async (request, response) => {
       case 'GET /study-note':
         response.writeHead(200, { 'content-type': 'text/plain' });
         return response.end('HTML study notes content');
+      case 'GET /umami/script.js':
+        response.writeHead(200, {
+          'content-type': 'application/javascript; charset=utf-8',
+          'cache-control': 'no-store',
+          'access-control-allow-origin': '*'
+        });
+        return response.end(`
+          (function () {
+            var website = document.currentScript.dataset.websiteId;
+            var credentials = document.currentScript.dataset.fetchCredentials || 'omit';
+            window.__umamiEvents = window.__umamiEvents || [];
+            window.umami = {
+              track: function (first, second) {
+                var location = window.location;
+                var defaults = {
+                  website: website,
+                  hostname: location.hostname,
+                  url: location.pathname + location.search + location.hash,
+                  referrer: document.referrer,
+                  title: document.title
+                };
+                var payload = typeof first === 'function'
+                  ? first(defaults)
+                  : Object.assign(defaults, { name: first, data: second });
+                window.__umamiEvents.push(payload);
+                return fetch('/api/umami-test/collect', {
+                  method: 'POST',
+                  credentials: credentials,
+                  keepalive: true,
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ type: 'event', payload: payload })
+                });
+              }
+            };
+          })();
+        `);
       case 'GET /admin':
         return json(actor === admin ? 200 : 403, {});
       case 'GET /users':

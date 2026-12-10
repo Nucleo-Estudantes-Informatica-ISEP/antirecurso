@@ -31,6 +31,12 @@ services:
 
       # Protected browser calls always use the same-origin /api/protected BFF.
       # The path is deliberately not configurable at build or runtime.
+
+      # Optional runtime Umami analytics configuration (off unless script URL and website ID are set).
+      ANALYTICS_ENABLED: ${ANALYTICS_ENABLED:-}
+      ANALYTICS_UMAMI_SCRIPT_URL: ${ANALYTICS_UMAMI_SCRIPT_URL:-}
+      ANALYTICS_UMAMI_WEBSITE_ID: ${ANALYTICS_UMAMI_WEBSITE_ID:-}
+      ANALYTICS_UMAMI_DOMAINS: ${ANALYTICS_UMAMI_DOMAINS:-}
     expose:
       - "3000"
     healthcheck:
