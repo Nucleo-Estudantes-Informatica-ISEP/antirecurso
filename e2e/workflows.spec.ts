@@ -396,11 +396,19 @@ test('student resumes server-saved progress and opens an exam from profile histo
 
   await page.goto('/en/profile');
   await expect(main.getByRole('heading', { name: 'Your exams' })).toBeVisible();
-  await main
+  const subjectLink = page
     .getByRole('link', { name: subject, exact: true })
-    .and(main.locator('a[href*="/exams/42/review"]'))
-    .click();
-  await expect(page).toHaveURL(/\/exams\/42\/review\/?$/);
+    .and(page.locator('a[href="/en/exams/42/review"]'));
+  const examRow = main.getByRole('row').filter({ has: subjectLink });
+  const reviewLink = examRow.getByRole('link', { name: `Review answers: ${subject}`, exact: true });
+  await expect(subjectLink).toBeVisible();
+  await expect(reviewLink).toBeVisible();
+  await expect(reviewLink).toHaveText('Review answers');
+  await subjectLink.focus();
+  await page.keyboard.press('Tab');
+  await expect(reviewLink).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/en\/exams\/42\/review\/?$/);
   await expect(main.getByText(question)).toBeVisible();
 });
 
