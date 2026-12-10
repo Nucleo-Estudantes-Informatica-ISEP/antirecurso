@@ -1,127 +1,87 @@
 .indicator {
+  position: relative;
+  width: 100%;
   margin: 0 auto;
   padding: 0;
-  list-style-type: none;
+  container-type: inline-size;
 }
 
-.indicator *,
-.indicator::before {
+.indicator * {
   box-sizing: border-box;
 }
 
-.indicator {
-  position: relative;
-  width: 320px;
-  height: 160px;
+.indicator-gauge {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 1;
   overflow: hidden;
 }
 
-.indicator::before,
-.indicator::after {
-  position: absolute;
+.indicator-track {
+  stroke: hsl(var(--muted));
 }
 
-.indicator::before {
-  content: '';
-  width: inherit;
-  height: inherit;
-  border: 40px solid hsl(var(--muted));
-  border-bottom: none;
-  border-top-left-radius: 160px;
-  border-top-right-radius: 160px;
-  transform: translateX(-50%);
+.indicator-progress {
+  stroke: hsl(var(--primary));
+  animation: indicator-fill 1.2s ease-in-out;
 }
 
-.indicator span.bar {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  width: inherit;
-  height: inherit;
-  border: 40px solid;
-  border-top: none;
-  border-bottom-left-radius: 160px;
-  border-bottom-right-radius: 160px;
-  transform-origin: 50% 0;
-  transform-style: preserve-3d;
-  backface-visibility: hidden;
-  animation-fill-mode: forwards;
-  animation-duration: 1.2s;
-  animation-timing-function: ease-in-out;
-  z-index: 4;
-  border-color: hsl(var(--primary));
-  animation-name: rotate-one;
+.indicator-labels {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 23cqi;
+  max-width: 60cqi;
+  margin: -23cqi auto 0;
+  gap: 1.5cqi;
+  padding-bottom: 1cqi;
+  text-align: center;
+  line-height: 1.1;
+  overflow-wrap: break-word;
+  font-variant-numeric: tabular-nums;
 }
 
 .indicator span.result {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  transform: translateX(-50%);
-  padding-bottom: 28px;
-  font-size: 1rem;
+  font-size: 0.75rem;
   font-weight: 500;
   color: hsl(var(--muted-foreground));
 }
 
 .indicator span.valores {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  transform: translateX(-50%);
-  font-size: 1.2rem;
+  font-size: 0.9375rem;
   color: hsl(var(--primary));
 }
 
-span.result span:nth-child(1) {
-  font-weight: bold;
-  font-size: 2.2rem;
+.indicator span.result span:nth-child(1) {
+  font-weight: 700;
+  font-size: 1.45rem;
+  line-height: 1;
   color: hsl(var(--foreground));
 }
 
-span.valores span:nth-child(1) {
-  font-weight: bold;
+.indicator span.valores span:nth-child(1) {
+  font-weight: 700;
 }
 
-@keyframes rotate-one {
+@container (max-width: 11rem) {
+  .indicator-labels {
+    min-height: 0;
+    max-width: 100%;
+    margin-top: 0.5rem;
+    padding-bottom: 0;
+  }
+}
+
+@keyframes indicator-fill {
   0% {
-    transform: rotate(0);
+    stroke-dashoffset: 100;
   }
 }
 
-@media screen and (max-width: 768px) {
-  .indicator {
-    width: 240px;
-    height: 120px;
-  }
-
-  .indicator span.bar {
-    border: 28px solid;
-    border-top: none;
-    border-bottom-left-radius: 120px;
-    border-bottom-right-radius: 120px;
-    transform-origin: 50% 0;
-    border-color: hsl(var(--primary));
-  }
-
-  .indicator::before {
-    border: 28px solid hsl(var(--muted));
-    border-bottom: none;
-    border-top-left-radius: 120px;
-    border-top-right-radius: 120px;
-    transform: translateX(-50%);
-  }
-
-  .indicator span.result {
-    padding-bottom: 16px;
-    font-size: 0.75rem;
-  }
-
-  .indicator span.valores {
-    font-size: 0.9rem;
-  }
-
-  span.result span:nth-child(1) {
-    font-size: 1.4rem;
+@media (prefers-reduced-motion: reduce) {
+  .indicator-progress {
+    animation: none;
   }
 }
