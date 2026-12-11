@@ -113,7 +113,9 @@ type GeneratedQuestion = {
 - the field is omitted for independent questions, so existing clients see no change;
 - the response order is the presentation order (see decision 7).
 
-Attempt snapshot (jsonb, no migration): each question gains `dependsOn?: { questionId: number; condition: 'answered' }` and the snapshot gains `conditional: true` when generated with the parameter. Dependency metadata is frozen at generation like options and answer keys, so a later import cannot change an in-flight exam.
+Attempt snapshot (jsonb, no migration): each question gains `dependsOn?: { questionId: number; condition: 'answered' }` Dependency metadata is frozen at generation like options and answer keys, so a later import cannot change an in-flight exam.
+
+An exam is conditional when at least one of its questions has a dependency. This is derived, never stored: the server checks the snapshot for `dependsOn` and the web checks the generation, recovery or review payload for `depends_on`, which is present on every dependent, locked or not. An opted-in exam in which no dependent was selected is therefore an ordinary exam on both sides: the web may apply its local reshuffle, the server accepts any order of the same question set, and no other conditional rule applies.
 
 Recovery (`GET /exams/attempts/:id`) returns the same `depends_on` field per question. It never exposes correct options, as today.
 
@@ -241,7 +243,7 @@ WHERE q.subject_id <> p.subject_id
 - Deploy order follows `AGENTS.md`: API migration and endpoints first, smoke them, then the web.
 - The web needs stored attempts before it can ship this. That prerequisite is its own issue.
 - Mobile clients are unaffected until they send `conditional=true`.
-- Gaming note: a student can skip a parent to keep its dependents locked, but the unanswered parent is penalized as usual, and the study app has no stakes.
+- Scoring trade-off, intentional in v1: a locked dependent leaves the denominator, while a skipped parent stays in it as unanswered, with no wrong-answer penalty. Skipping a parent the student could answer can therefore raise the score. Without a penalizing factor it pays when `k * (c + 1) > N`, where `k` is the number of dependents the student would leave blank, `c` the correct answers outside the unit and `N` the slots. With one dependent it never pays, with more it can: in a `custom` exam of 5 slots with a parent, two dependents left blank and two other correct answers, answering the parent correctly scores `3/5 = 60%` and skipping it scores `2/3 = 66.67%`. The score reaches the scoreboard. v1 accepts this so that nobody is graded on a question that was never shown; if it is abused, the alternative is to count locked slots in the denominator.
 
 ## Test plan
 
@@ -253,6 +255,8 @@ API:
 - Verification: locked slots ignored, scores for the worked examples, no `answer_questions` row for locked slots, replay with stale locked answers returns the original result, non-conditional hash unchanged.
 - Review: a completed conditional attempt lists every slot, locked ones with `locked: true`.
 - State: bound save prunes locked answers and accepts only the snapshot order. Save and resume case: for a snapshot `[parent, dependent, other]`, saving `[parent, other, dependent]` is a `400` although the parent still comes first; saving the snapshot order with `currentQuestionIndex: 2` and recovering it restores `other`.
+- Opted-in exam with no dependent (regression): generate with `conditional=true` in a subject where no dependent is selected, save the same ids in another order (accepted), resume and review. No payload has `depends_on` and the exam behaves like an ordinary one.
+- Skip trade-off: 5 slots, a parent with two dependents left blank and two other correct answers scores `60` with the parent answered correctly and `66.67` with the parent skipped.
 - Unlocked unanswered dependent (regression): answer the parent and leave the dependent null. It counts in `applicable` as not answered; one `answer_questions` row has a null option and `is_wrong = true`; the snapshot grading has no `locked`; review lists it unanswered; `new` treats it as seen and `wrong` includes it with its parent. The same attempt with the parent unanswered writes no row for the dependent and leaves its pools unchanged.
 - Admin update: changing `source` on a parent and on a dependent is a `422` and changes nothing; an unchanged or omitted `source` succeeds; an unlinked question can still change it; an update racing an import that adds the edge cannot leave mismatched sources.
 - Importer: dry-run, apply and repeat, `null` clears, a cyclic or cross-subject batch blocks everything and writes no audit.
@@ -271,11 +275,9 @@ Option-based or correctness-based unlock, practice-mode instant feedback, depth 
 
 ## Issue split
 
-Create these in order and link them to this design issue. The prerequisite can start immediately. The API and web issues depend on this design being accepted.
+The implementation is split into three issues, part of [#85](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso/issues/85): [antirecurso#283](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso/issues/283) (prerequisite), [antirecurso-api-adonis#204](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-api-adonis/issues/204) (API) and [antirecurso#285](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso/issues/285) (web). The prerequisite can start immediately. The API and web issues depend on this design being accepted.
 
-### Prerequisite: [Feature] Adopt stored exam attempts in the web exam flow
-
-Check first whether an issue for this already exists.
+### Prerequisite: [antirecurso#283](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso/issues/283) Adopt stored exam attempts in the web exam flow
 
 Description: generate authenticated exams with a client UUID `attempt_id`, send it with state saves and verification, resume through `GET /exams/attempts/:id` plus `GET /exams/state`, and handle `409` and `404` recovery responses.
 
@@ -288,7 +290,7 @@ Acceptance criteria:
 - [ ] Anonymous behavior is unchanged.
 - [ ] Tests and `pnpm lint`, `typecheck`, `test`, `build` pass.
 
-### API: [Feature] Conditional questions: persistence, generation and grading
+### API: [antirecurso-api-adonis#204](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-api-adonis/issues/204) Conditional questions: persistence, generation and grading
 
 Description: implement decisions 1 to 8 on the API side.
 
@@ -300,6 +302,8 @@ Acceptance criteria:
 - [ ] `conditional` query parameter, `depends_on` on generated and recovered questions, snapshot extended.
 - [ ] Generation algorithm for all modes except `realistic`, anonymous requests unchanged.
 - [ ] Verification with applicable-count scoring, locked grading, canonical replay hash and `not_applicable`.
+- [ ] Scoring covers the two-dependent skip case: `60` with the parent answered correctly, `66.67` with it skipped.
+- [ ] An opted-in exam with no dependent is treated as ordinary; regression generates, saves in another order, resumes and reviews it.
 - [ ] An unlocked unanswered dependent is recorded with a null option and `is_wrong = true`, counts as seen and wrong, and has no `locked` flag; a locked one writes no row. Regression covers both states.
 - [ ] Review returns locked slots; saved state prunes locked answers.
 - [ ] Bound saves of a conditional attempt require the exact snapshot order (`400` otherwise), with a save and resume case where the list is reordered and the parent still comes first.
@@ -310,7 +314,7 @@ Dependencies:
 
 - [ ] This design.
 
-### Web: [Feature] Conditional questions: rendering, navigation and state
+### Web: [antirecurso#285](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso/issues/285) Conditional questions: rendering, navigation and state
 
 Description: implement the web behavior in decisions 5 to 7.
 
@@ -322,6 +326,7 @@ Acceptance criteria:
 - [ ] `aria-live` announcement and PT and EN messages kept in sync.
 - [ ] Server order kept for conditional exams on answer and review pages, and sent unchanged as `questionIds` in every state save.
 - [ ] Review shows an unlocked unanswered dependent as unanswered, not as locked.
+- [ ] An opted-in exam with no `depends_on` keeps the ordinary behavior, including the local reshuffle; regression generates, saves, resumes and reviews it.
 - [ ] Result page shows `not_applicable` when present; review shows locked slots.
 - [ ] Vitest and Playwright tests from the test plan.
 
