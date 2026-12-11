@@ -71,6 +71,30 @@ createServer(async (request, response) => {
         return json(200, [subject]);
       case 'GET /subjects/17':
         return json(200, subject);
+      case 'GET /subjects/17/stats':
+        if (actor)
+          return json(200, {
+            n_of_answers: 10,
+            n_of_answered: 8,
+            total_of_questions: 10,
+            n_of_wrong_answers: 2,
+            n_of_correct: 6,
+            n_of_exams_taken: 4,
+            n_of_exams_passed: 3,
+            user_scores: [{ score: 75, created_at: date }],
+            exam_weight: 0.5,
+            min_grade: 9.5,
+            average_grade: 75,
+            percentage_of_exams_passed: 75,
+            percentage_of_correct_answers: 75,
+            percentage_of_questions_seen: 80,
+            mode_scores: { default: 4 },
+            suggested_mode: 'default',
+            times: [{ time: 125 }],
+            mean_time: 125,
+            place_in_scoreboard: 2
+          });
+        break;
       case 'GET /exams/generate/17':
         if (!token && mode === 'default') return json(200, [question]);
         break;
@@ -197,6 +221,42 @@ createServer(async (request, response) => {
       case 'GET /study-note':
         response.writeHead(200, { 'content-type': 'text/plain' });
         return response.end('HTML study notes content');
+      case 'GET /umami/script.js':
+        response.writeHead(200, {
+          'content-type': 'application/javascript; charset=utf-8',
+          'cache-control': 'no-store',
+          'access-control-allow-origin': '*'
+        });
+        return response.end(`
+          (function () {
+            var website = document.currentScript.dataset.websiteId;
+            var credentials = document.currentScript.dataset.fetchCredentials || 'omit';
+            window.__umamiEvents = window.__umamiEvents || [];
+            window.umami = {
+              track: function (first, second) {
+                var location = window.location;
+                var defaults = {
+                  website: website,
+                  hostname: location.hostname,
+                  url: location.pathname + location.search + location.hash,
+                  referrer: document.referrer,
+                  title: document.title
+                };
+                var payload = typeof first === 'function'
+                  ? first(defaults)
+                  : Object.assign(defaults, { name: first, data: second });
+                window.__umamiEvents.push(payload);
+                return fetch('/api/umami-test/collect', {
+                  method: 'POST',
+                  credentials: credentials,
+                  keepalive: true,
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ type: 'event', payload: payload })
+                });
+              }
+            };
+          })();
+        `);
       case 'GET /admin':
         return json(actor === admin ? 200 : 403, {});
       case 'GET /users':

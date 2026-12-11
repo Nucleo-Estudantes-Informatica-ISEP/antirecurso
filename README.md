@@ -147,6 +147,10 @@ At minimum, define the variables below before starting the app.
 | `AUTH_ROLE_CLAIM` | No | Override for the AntiRecurso Project's ZITADEL role claim. Defaults to `urn:zitadel:iam:org:project:roles`. |
 | `AUTH_POST_LOGOUT_REDIRECT_URI` | Recommended | Absolute return URL for shared AuthNEI sign-out. Register the same URL on the AuthNEI client. |
 | `AUTH_DEBUG` | No | Set to `true` to enable verbose auth logging. |
+| `ANALYTICS_ENABLED` | No | Explicit override (`true`/`false`) for Umami analytics. Defaults to off outside production and on in production only when script URL and website ID are configured. |
+| `ANALYTICS_UMAMI_SCRIPT_URL` | No | HTTPS Umami `script.js` URL on a separate origin with anonymous CORS (loopback `http://` allowed only when `ANALYTICS_ENABLED=true`). |
+| `ANALYTICS_UMAMI_WEBSITE_ID` | No | Umami website identifier (`data-website-id`). |
+| `ANALYTICS_UMAMI_DOMAINS` | No | Optional comma-separated list of hostnames passed to Umami `data-domains`. |
 
 `APP_BASE_URL` and `AUTH_REDIRECT_URI` are not runtime configuration for this frontend and are intentionally omitted from `.env.example`. The effective NextAuth callback URL is derived from `NEXTAUTH_URL`; register `<NEXTAUTH_URL>/api/auth/callback/zitadel` on the ZITADEL application.
 
@@ -239,8 +243,26 @@ The root layout in [`src/app/layout.tsx`](src/app/layout.tsx) wires up:
 - the top navigation bar
 - auth context
 - theme provider
-- changelog popup
+- consent-gated Umami analytics provider
 - cookie consent banner
+
+### Website Analytics and Privacy
+
+AntiRecurso uses **Umami** (cookieless, zero npm dependencies, dynamically loaded with `defer`/`async` only after consent) for product analytics, kept strictly separate from operational request logs and correlation IDs.
+
+- **Consent-gated**: No analytics script is loaded until a visitor explicitly chooses **Accept analytics** in the cookie banner or enables **Usage analytics** on `/preferences`. Legacy essential-only confirmations (`yes`) are treated as essential-only and never opted in silently. Turning analytics off in `/preferences` removes the script and stops tracking immediately.
+  If the browser cannot save the opt-out, analytics stops for the current page and Preferences explains how to clear the stored choice.
+- **Environment behavior**:
+  - **Local development & tests**: Disabled by default, even if URL/ID are present. Set `ANALYTICS_ENABLED=true` explicitly to test locally.
+  - **Staging**: Set `ANALYTICS_ENABLED=false` to disable analytics when a tracker URL and website ID are present in a production-mode container. To measure staging traffic, use a separate staging website ID and restrict `ANALYTICS_UMAMI_DOMAINS` to the staging hostname.
+  - **Production**: Active when `ANALYTICS_UMAMI_SCRIPT_URL` and `ANALYTICS_UMAMI_WEBSITE_ID` are set and `ANALYTICS_ENABLED` is not `false`.
+- **Privacy & data minimization**:
+  - Automatic tracking is disabled (`data-auto-track="false"`), search queries are excluded (`data-exclude-search="true"`), and browser Do Not Track is respected (`data-do-not-track="true"`).
+  - Page views and events include only the configured website ID, hostname, sanitized path, and the allowlisted event fields when applicable. Referrers and document titles are omitted.
+  - The site's `strict-origin` referrer policy keeps paths and query strings out of browser referrer headers, including requests to a same-origin collector. Consented product events wait in a bounded in-memory queue while the tracker loads and are discarded on opt-out.
+  - The tracker script must use a separate origin and allow anonymous CORS. Its GET and the collector POST omit session cookies. A supplied hostname allowlist with no valid entries disables analytics.
+  - `/admin/*`, `/api/*`, `/login`, `/register`, `/reset-password/*`, `/account/*`, and `/conta/*` are excluded from page views. Private exam attempt IDs in `/exams/[id]/review` and `/exams/[id]/points` are masked to `[id]`.
+  - Only five allowlisted product events are sent: `exam_started` (`subject_id`, `mode`, `resumed`, `authenticated`), `exam_completed` (`subject_id`, `mode`, `passed`, `authenticated`), `note_opened` (`subject_id`), `note_liked` (`subject_id`, `liked`), and `language_changed` (`from`, `to`). No access tokens, account identifiers, emails, question text, or exam answers are ever sent.
 
 ## Deployment Guidance
 

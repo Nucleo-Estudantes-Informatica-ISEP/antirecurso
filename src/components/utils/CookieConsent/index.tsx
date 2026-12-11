@@ -3,7 +3,8 @@
 import { useMessages } from '@/i18n/client';
 
 import { Button } from '@/components/ui/button';
-import config from '@/config';
+import { useAnalyticsConfigured } from '@/components/utils/Analytics';
+import { readConsent, subscribeConsent, writeConsent } from '@/lib/consent';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Cookie } from 'lucide-react';
 import Link from '@/i18n/navigation';
@@ -11,23 +12,33 @@ import { useEffect, useState } from 'react';
 
 const CookieConsent: React.FC = () => {
   const t = useMessages();
+  const analyticsConfigured = useAnalyticsConfigured();
 
   const [visible, setVisible] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   useEffect(() => {
-    const consent = localStorage.getItem(config.localStorage.consent);
-    if (!consent) setVisible(true);
+    setVisible(readConsent() === 'unset');
+    return subscribeConsent((state) => setVisible(state === 'unset'));
   }, []);
 
-  const handleConfirm = () => {
-    localStorage.setItem(config.localStorage.consent, 'yes');
+  const handleEssentialOnly = () => {
+    writeConsent('essential');
     setVisible(false);
+  };
+
+  const handleAcceptAnalytics = () => {
+    const saved = writeConsent('analytics');
+    setSaveFailed(!saved);
+    setVisible(!saved);
   };
 
   return (
     <AnimatePresence>
       {visible && (
         <motion.div
+          role="region"
+          aria-label={t('copy.cookies')}
           initial={{ y: 80, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: 80, opacity: 0 }}
@@ -39,20 +50,40 @@ const CookieConsent: React.FC = () => {
               <div className="flex size-9 items-center justify-center rounded-full bg-primary/10 text-primary shrink-0">
                 <Cookie className="size-5" />
               </div>
-              <p className="text-sm leading-6">
-                {t('copy.we_use_essential_cookies_to_ensure_antirecurso_works_correctly')}{' '}
-                <Link
-                  href="/cookie-policy"
-                  className="text-primary font-medium hover:underline"
-                  tabIndex={1}
-                >
-                  {t('copy.learn_more_here')}
-                </Link>
-              </p>
+              <div className="text-sm leading-6">
+                <p>
+                  {analyticsConfigured
+                    ? t('consent.bannerAnalytics')
+                    : t('copy.we_use_essential_cookies_to_ensure_antirecurso_works_correctly')}{' '}
+                  <Link href="/cookie-policy" className="text-primary font-medium hover:underline">
+                    {t('copy.learn_more_here')}
+                  </Link>
+                </p>
+                {saveFailed && (
+                  <p role="alert" className="text-destructive">{t('consent.saveFailed')}</p>
+                )}
+              </div>
             </div>
-            <Button onClick={handleConfirm} className="w-full md:w-auto" tabIndex={2}>
-              {t('copy.confirm')}
-            </Button>
+            <div className="flex flex-col sm:flex-row gap-2 shrink-0">
+              {analyticsConfigured ? (
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={handleEssentialOnly}
+                    className="w-full sm:w-auto"
+                  >
+                    {t('consent.essentialOnly')}
+                  </Button>
+                  <Button onClick={handleAcceptAnalytics} className="w-full sm:w-auto">
+                    {t('consent.acceptAnalytics')}
+                  </Button>
+                </>
+              ) : (
+                <Button onClick={handleEssentialOnly} className="w-full md:w-auto">
+                  {t('copy.confirm')}
+                </Button>
+              )}
+            </div>
           </div>
         </motion.div>
       )}

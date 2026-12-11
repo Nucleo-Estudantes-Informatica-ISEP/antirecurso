@@ -8,12 +8,13 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import useSession from '@/hooks/useSession';
 import ProtectedResourceError from '@/components/ProtectedResourceError';
+import { trackEvent } from '@/lib/analytics';
 import { ApiResponseError } from '@/services/apiClient';
 import { requestNoteVisit, toggleNoteLike } from '@/services/noteActions';
 import Note from '@/types/Note';
 import { motion } from 'framer-motion';
 import { Eye, ExternalLink, FileText, Heart } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import swal from 'sweetalert';
 
 interface NoteCardParams {
@@ -28,28 +29,41 @@ const NoteCard: React.FC<NoteCardParams> = ({ note }) => {
   const [visiting, setVisiting] = useState(false);
   const [likes, setLikes] = useState(note.likes);
   const [isLiked, setIsLiked] = useState(note.is_liked);
+  const [liking, setLiking] = useState(false);
+  const likePending = useRef(false);
 
   const { user } = useSession();
 
   async function handleLikeNote(id: number) {
+    if (likePending.current) return;
+    const pathname = window.location.pathname;
+    likePending.current = true;
+    setLiking(true);
     try {
       await toggleNoteLike(id, lang);
-      setLikes((cur) => (isLiked ? cur - 1 : cur + 1));
-      setIsLiked((cur) => !cur);
+      const nextLiked = !isLiked;
+      setLikes((cur) => cur + (nextLiked ? 1 : -1));
+      setIsLiked(nextLiked);
+      trackEvent('note_liked', { subject_id: note.subject.id, liked: nextLiked }, pathname);
     } catch (error) {
       await swal(
         t('copy.error_2'),
         error instanceof Error ? error.message : t('copy.could_not_like_the_study_notes'),
         'error'
       );
+    } finally {
+      likePending.current = false;
+      setLiking(false);
     }
   }
 
   async function handleVisitNote(note: Note) {
+    const pathname = window.location.pathname;
     setVisiting(true);
     setVisitError(null);
     try {
       const url = await requestNoteVisit(note.id, lang);
+      trackEvent('note_opened', { subject_id: note.subject.id }, pathname);
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (error) {
       setVisitError(error instanceof ApiResponseError ? error.status : 0);
@@ -125,6 +139,7 @@ const NoteCard: React.FC<NoteCardParams> = ({ note }) => {
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={liking}
                 onClick={() => handleLikeNote(note.id)}
                 className="h-8 px-2 text-muted-foreground"
               >

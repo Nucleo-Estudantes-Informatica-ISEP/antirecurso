@@ -149,7 +149,7 @@ const Points: React.FC = () => {
             </span>
           </div>
 
-          <div className="mt-6 md:mt-8">
+          <div className="mt-6 md:mt-8 w-full">
             <ScoreIndicator score={examResult.score} />
           </div>
 
