@@ -89,6 +89,8 @@ Reasons: transitive unlock and re-lock semantics, answer pruning and slot accoun
 
 Dependents are served only when all of these hold: the request is authenticated, `attempt_id` is present, and the new query parameter `conditional=true` is present. Anonymous users and older web or mobile clients never receive a dependent, so they never meet a contract they cannot render. `conditional=true` without `attempt_id` is a `422`. In `realistic` mode the parameter is accepted and has no effect.
 
+Requests that do not receive dependents (anonymous, without `conditional=true`, and `realistic`) sample independent questions only. A dependent is never served alone, because its statement can rely on its parent. This is an intentional compatibility change: for those requests a subject's pool shrinks by its number of dependents, and `custom` requests are limited by the same independent pool. To keep every supported mode servable, the import dry-run blocks a batch that would leave a subject with fewer than `F` independent eligible questions when it had at least `F` before (decision 8). `F` is the larger of 10 and the fixed size of the subject's `realistic` exam. A subject already below `F` is not blocked.
+
 ### 5. Persistence and API representation
 
 Generation (`GET|POST /exams/generate/:subject_id`):
@@ -128,6 +130,7 @@ Review (`GET /exams/:id`): each item gains `locked?: true` and `depends_on?: { q
 ### 6. Save and resume
 
 - Conditional exams exist only as stored attempts. The web resumes with `GET /exams/attempts/:id` for the questions, dependency metadata and original order, plus `GET /exams/state` for answers, time and position. It never regenerates a conditional exam.
+- Order on resume, for every stored attempt, conditional or not: `GET /exams/attempts/:id` returns the snapshot order, and the web orders the questions by the saved `questionIds` (`reorderByIds`), falling back to the snapshot order when no state was saved. It never applies the local seeded reshuffle on resume, so the restored order does not depend on a seed in `localStorage`. For a conditional attempt the saved order equals the snapshot order by the exact-order rule below, so one path serves both. Example: snapshot `[A, B, C]`, saved `[B, C, A]` and `currentQuestionIndex: 1` opens `C`.
 - The set of locked questions is a pure function of `(questions, answers)`. It is recomputed on load and after every selection.
 - Invariant: `answers` never contains a locked question. The client prunes the entry when a parent selection is cleared. The server, for attempt-bound saves, drops answers of locked questions instead of rejecting the save, because a client and a server can disagree for one request.
 - Bound saves of a conditional attempt require `questionIds` to equal the snapshot order exactly, same ids in the same sequence; any other order is a `400`. A parent-before-dependent check is not enough: a snapshot `[parent, dependent, other]` saved as `[parent, other, dependent]` would pass it, and `currentQuestionIndex: 1` would restore the dependent instead of `other`, because recovery uses the snapshot order. Exact order also keeps units contiguous. The check applies whether `attempt_id` is sent or inferred from the active state. A different id set keeps the current `409`.
@@ -147,7 +150,7 @@ Rendering rules for the web:
 - The previous and next buttons, the left and right arrow keys and `Enter` skip locked slots. The finish button appears on the last navigable slot.
 - Header progress is `answered / unlocked slots`. The "not all answered" warning on submit counts only unlocked unanswered questions.
 - A newly unlocked slot is announced through an `aria-live` region, with PT and EN messages.
-- Conditional exams use the server order. The local seeded reshuffle runs only when no question has `depends_on`, on both the answer and review pages.
+- Conditional exams use the server order. The local seeded reshuffle runs only when no question has `depends_on`, on both the answer and review pages. Resuming a stored attempt never reshuffles: it uses the saved order (decision 6).
 - Authors must write a dependent so its text does not reveal the parent's answer, because navigation stays free and the student can go back.
 
 Scoring (server, at verification), with `applicable` the count of unlocked slots:
@@ -183,6 +186,8 @@ Generation algorithm (all non-realistic modes, conditional requests only):
 
 A unit has at most 5 slots (`MAX_DEPENDENTS_PER_PARENT = 4`), equal to `MIN_CUSTOM_QUESTIONS`, so a unit always fits the smallest exam.
 
+Requests that do not receive dependents use the existing algorithm over independent eligible questions only.
+
 ### 8. Invalid and cyclic graphs
 
 `QuestionDependencyPolicy` runs on the resulting graph of a batch, so a batch may create a parent and its dependents together. It rejects:
@@ -207,6 +212,7 @@ Reviewed import (`questions:import`) gets an optional entry field, always keyed 
 
 - Omitted keeps the stored dependency, explicit `null` clears it (same convention as `repeated`, `in_plan`, `ref`).
 - Problems appear in the dry-run report with the rest. Any problem blocks the whole batch.
+- The dry-run also counts, after the batch, the independent eligible questions of every subject the batch touches. A subject that had at least `F` of them before the batch and would drop below `F` is a problem (decision 4), where `F` is the larger of 10 and the fixed size of the subject's `realistic` exam. The count runs under the same lock as the apply step.
 - The apply step writes questions first, then dependency rows, in the same transaction, under the existing lock.
 - The audit before and after snapshots include the dependency.
 - Admin `PUT /questions/:id` does not change dependencies, and keeps rejecting option order changes, so unlock references cannot go stale.
@@ -243,7 +249,7 @@ WHERE q.subject_id <> p.subject_id
 - Deploy order follows `AGENTS.md`: API migration and endpoints first, smoke them, then the web.
 - The web needs stored attempts before it can ship this. That prerequisite is its own issue.
 - Mobile clients are unaffected until they send `conditional=true`.
-- Scoring trade-off, intentional in v1: a locked dependent leaves the denominator, while a skipped parent stays in it as unanswered, with no wrong-answer penalty. Skipping a parent the student could answer can therefore raise the score. Without a penalizing factor it pays when `k * (c + 1) > N`, where `k` is the number of dependents the student would leave blank, `c` the correct answers outside the unit and `N` the slots. With one dependent it never pays, with more it can: in a `custom` exam of 5 slots with a parent, two dependents left blank and two other correct answers, answering the parent correctly scores `3/5 = 60%` and skipping it scores `2/3 = 66.67%`. The score reaches the scoreboard. v1 accepts this so that nobody is graded on a question that was never shown; if it is abused, the alternative is to count locked slots in the denominator.
+- Scoring trade-off, intentional in v1: a locked dependent leaves the denominator, while a skipped parent stays in it as unanswered, with no wrong-answer penalty. Skipping a parent the student could answer can therefore raise the score. Without a penalizing factor it pays when `k * (c + 1) > A`, where `A` is the number of applicable slots while the parent is answered (`N` minus the slots that other skipped parents already lock, so `A = N` when no other parent is skipped), `k` the number of dependents of this parent, all left blank, and `c` the correct answers among the other applicable slots. With one dependent it never pays, with more it can: in a `custom` exam of 5 slots with a parent, two dependents left blank and two other correct answers, answering the parent correctly scores `3/5 = 60%` and skipping it scores `2/3 = 66.67%`. The score reaches the scoreboard. v1 accepts this so that nobody is graded on a question that was never shown; if it is abused, the alternative is to count locked slots in the denominator.
 
 ## Test plan
 
@@ -255,7 +261,8 @@ API:
 - Verification: locked slots ignored, scores for the worked examples, no `answer_questions` row for locked slots, replay with stale locked answers returns the original result, non-conditional hash unchanged.
 - Review: a completed conditional attempt lists every slot, locked ones with `locked: true`.
 - State: bound save prunes locked answers and accepts only the snapshot order. Save and resume case: for a snapshot `[parent, dependent, other]`, saving `[parent, other, dependent]` is a `400` although the parent still comes first; saving the snapshot order with `currentQuestionIndex: 2` and recovering it restores `other`.
-- Opted-in exam with no dependent (regression): generate with `conditional=true` in a subject where no dependent is selected, save the same ids in another order (accepted), resume and review. No payload has `depends_on` and the exam behaves like an ordinary one.
+- Opted-in exam with no dependent (regression): generate with `conditional=true` in a subject where no dependent is selected, save the same ids in another order (accepted), resume and review. No payload has `depends_on` and the exam behaves like an ordinary one. The state endpoint returns the saved order and recovery returns the snapshot order.
+- Pool boundary (regression): a subject with exactly 10 eligible questions, where the dry-run blocks a batch that attaches one of them as a dependent. With 11 eligible questions the batch applies, and an anonymous `default` exam and a request without `conditional=true` return 10 independent questions and never the dependent. The `realistic` pool excludes dependents and is sized from the independent count.
 - Skip trade-off: 5 slots, a parent with two dependents left blank and two other correct answers scores `60` with the parent answered correctly and `66.67` with the parent skipped.
 - Unlocked unanswered dependent (regression): answer the parent and leave the dependent null. It counts in `applicable` as not answered; one `answer_questions` row has a null option and `is_wrong = true`; the snapshot grading has no `locked`; review lists it unanswered; `new` treats it as seen and `wrong` includes it with its parent. The same attempt with the parent unanswered writes no row for the dependent and leaves its pools unchanged.
 - Admin update: changing `source` on a parent and on a dependent is a `422` and changes nothing; an unchanged or omitted `source` succeeds; an unlinked question can still change it; an update racing an import that adds the edge cannot leave mismatched sources.
@@ -267,6 +274,7 @@ Web:
 - Navigation skips locked slots for buttons and keys; finish button placement.
 - Resume from a stored attempt restores answers, unlocks and position; a stale index on a locked slot moves back.
 - Conditional exams skip the local seeded shuffle on answer and review pages.
+- Resume restores the saved order: snapshot `[A, B, C]`, saved `[B, C, A]` and `currentQuestionIndex: 1` opens `C`, for an ordinary attempt and for an opted-in attempt with no dependents, with no shuffle seed in `localStorage`.
 - Playwright: answer a parent, see the dependent unlock; clear it, see it lock and its answer disappear; submit with a locked slot.
 
 ## Out of scope
@@ -275,9 +283,9 @@ Option-based or correctness-based unlock, practice-mode instant feedback, depth 
 
 ## Issue split
 
-The implementation is split into three issues, part of [#85](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso/issues/85): [antirecurso#283](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso/issues/283) (prerequisite), [antirecurso-api-adonis#204](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-api-adonis/issues/204) (API) and [antirecurso#285](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso/issues/285) (web). The prerequisite can start immediately. The API and web issues depend on this design being accepted.
+The implementation is split into three tasks under the epic [antirecurso-app#107](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-app/issues/107): [antirecurso-app#83](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-app/issues/83) (prerequisite), [antirecurso-app#108](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-app/issues/108) (API) and [antirecurso-app#109](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-app/issues/109) (web). The prerequisite can start immediately. The API and web issues depend on this design being accepted.
 
-### Prerequisite: [antirecurso#283](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso/issues/283) Adopt stored exam attempts in the web exam flow
+### Prerequisite: [antirecurso-app#83](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-app/issues/83) Use stored exam attempts in the web exam flow
 
 Description: generate authenticated exams with a client UUID `attempt_id`, send it with state saves and verification, resume through `GET /exams/attempts/:id` plus `GET /exams/state`, and handle `409` and `404` recovery responses.
 
@@ -285,12 +293,12 @@ Acceptance criteria:
 
 - [ ] Authenticated generation sends `attempt_id`.
 - [ ] State saves and verification carry the same `attempt_id`.
-- [ ] Resume restores the original questions without regenerating.
+- [ ] Resume restores the original questions in the saved `questionIds` order (snapshot order when nothing was saved), without regenerating or reshuffling.
 - [ ] Evicted or completed attempts (`404`, `409`) offer a new exam.
 - [ ] Anonymous behavior is unchanged.
 - [ ] Tests and `pnpm lint`, `typecheck`, `test`, `build` pass.
 
-### API: [antirecurso-api-adonis#204](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-api-adonis/issues/204) Conditional questions: persistence, generation and grading
+### API: [antirecurso-app#108](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-app/issues/108) Add conditional questions to persistence, generation and grading
 
 Description: implement decisions 1 to 8 on the API side.
 
@@ -301,6 +309,7 @@ Acceptance criteria:
 - [ ] `questions:import` accepts `depends_on` by `import_key`, in dry-run, apply, repeat and audit.
 - [ ] `conditional` query parameter, `depends_on` on generated and recovered questions, snapshot extended.
 - [ ] Generation algorithm for all modes except `realistic`, anonymous requests unchanged.
+- [ ] Requests that do not receive dependents (anonymous, without `conditional=true`, `realistic`) sample independent questions only, and the import dry-run blocks a batch that drops a subject below `F` (decision 4). Boundary regression covers an anonymous request and the `realistic` pool.
 - [ ] Verification with applicable-count scoring, locked grading, canonical replay hash and `not_applicable`.
 - [ ] Scoring covers the two-dependent skip case: `60` with the parent answered correctly, `66.67` with it skipped.
 - [ ] An opted-in exam with no dependent is treated as ordinary; regression generates, saves in another order, resumes and reviews it.
@@ -314,7 +323,7 @@ Dependencies:
 
 - [ ] This design.
 
-### Web: [antirecurso#285](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso/issues/285) Conditional questions: rendering, navigation and state
+### Web: [antirecurso-app#109](https://github.com/Nucleo-Estudantes-Informatica-ISEP/antirecurso-app/issues/109) Show conditional questions in the web exam flow
 
 Description: implement the web behavior in decisions 5 to 7.
 
@@ -326,7 +335,8 @@ Acceptance criteria:
 - [ ] `aria-live` announcement and PT and EN messages kept in sync.
 - [ ] Server order kept for conditional exams on answer and review pages, and sent unchanged as `questionIds` in every state save.
 - [ ] Review shows an unlocked unanswered dependent as unanswered, not as locked.
-- [ ] An opted-in exam with no `depends_on` keeps the ordinary behavior, including the local reshuffle; regression generates, saves, resumes and reviews it.
+- [ ] Resume of any stored attempt uses the saved order and never the local seed.
+- [ ] An opted-in exam with no `depends_on` keeps the ordinary behavior, including the local reshuffle on first render; regression generates, saves, resumes and reviews it, and asserts the exact restored question (snapshot `[A, B, C]`, saved `[B, C, A]`, index 1 opens `C`) with no shuffle seed available.
 - [ ] Result page shows `not_applicable` when present; review shows locked slots.
 - [ ] Vitest and Playwright tests from the test plan.
 
