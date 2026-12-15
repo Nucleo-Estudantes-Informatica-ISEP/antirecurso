@@ -1,6 +1,6 @@
 import { getMessages, redirect } from '@/i18n/server';
 import UserAvatar from '@/components/scoreboard/UserAvatar';
-import { getApiAccessToken } from '@/lib/server-auth';
+import { AuthNeiSessionUnavailableError, getApiAccessToken } from '@/lib/server-auth';
 import { apiRequest, ApiResponseError } from '@/services/apiClient';
 import User from '@/types/User';
 
@@ -13,7 +13,12 @@ interface UsersResponse {
 const UsersPage: React.FC = async () => {
   const t = await getMessages();
 
-  const token = await getApiAccessToken();
+  let token: string | null = null;
+  try {
+    token = await getApiAccessToken();
+  } catch (error) {
+    if (!(error instanceof AuthNeiSessionUnavailableError)) throw error;
+  }
 
   if (!token) {
     return redirect('/');

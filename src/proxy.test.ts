@@ -2,9 +2,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { readSessionToken } from '@/lib/session-cookie';
 import { apiFetch } from '@/services/apiClient';
+import { isAuthNeiSessionActive } from '@/lib/zitadel-userinfo';
 import { proxy } from './proxy';
 vi.mock('@/lib/session-cookie', () => ({ readSessionToken: vi.fn() }));
 vi.mock('@/services/apiClient', () => ({ apiFetch: vi.fn() }));
+vi.mock('@/lib/zitadel-userinfo', () => ({ isAuthNeiSessionActive: vi.fn() }));
 beforeEach(() => vi.clearAllMocks());
 
 it('redirects unprefixed entry using cookie, browser, then Portuguese', async () => {
@@ -52,6 +54,7 @@ it('keeps anonymous, expired and non-admin users out of every admin prefix', asy
 });
 it('still requires API permission for an administrator', async () => {
   vi.mocked(readSessionToken).mockResolvedValue({ accessToken: 'token', authNeiRoles: ['admin'] });
+  vi.mocked(isAuthNeiSessionActive).mockResolvedValue(true);
   vi.mocked(apiFetch).mockResolvedValue(new Response(null, { status: 403 }));
   expect(
     (await proxy(new NextRequest('http://localhost/en/admin/users'))).headers.get(
@@ -65,4 +68,29 @@ it('still requires API permission for an administrator', async () => {
     )
   ).toBe('http://localhost/admin/users');
   expect(apiFetch).toHaveBeenCalledWith('admin', { authenticated: true, accessToken: 'token' });
+});
+
+it('denies admin access after the AuthNEI session ends', async () => {
+  vi.mocked(readSessionToken).mockResolvedValue({
+    accessToken: 'token',
+    authNeiRoles: ['admin'],
+    authNeiSessionId: 'ended-session'
+  });
+  vi.mocked(isAuthNeiSessionActive).mockResolvedValue(false);
+  const res = await proxy(new NextRequest('http://localhost/en/admin/users'));
+  expect(res.headers.get('x-middleware-rewrite')).toBe('http://localhost/');
+  expect(isAuthNeiSessionActive).toHaveBeenCalledWith('ended-session', 'token');
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('fails closed on admin routes when the AuthNEI session check throws', async () => {
+  vi.mocked(readSessionToken).mockResolvedValue({
+    accessToken: 'token',
+    authNeiRoles: ['admin'],
+    authNeiSessionId: 'active-session'
+  });
+  vi.mocked(isAuthNeiSessionActive).mockRejectedValue(new Error('AuthNEI 503'));
+  const res = await proxy(new NextRequest('http://localhost/en/admin/users'));
+  expect(res.headers.get('x-middleware-rewrite')).toBe('http://localhost/');
+  expect(apiFetch).not.toHaveBeenCalled();
 });

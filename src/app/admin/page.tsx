@@ -1,7 +1,7 @@
 import { getMessages, redirect } from '@/i18n/server';
 import BarChart from '@/components/charts/BarChart';
 import UserAvatar from '@/components/scoreboard/UserAvatar';
-import { getApiAccessToken } from '@/lib/server-auth';
+import { AuthNeiSessionUnavailableError, getApiAccessToken } from '@/lib/server-auth';
 import { apiRequest } from '@/services/apiClient';
 import { getServerSession } from '@/services/getServerSession';
 import { AdminExamsStats } from '@/types/AdminExamsStats';
@@ -12,7 +12,14 @@ const AdminPage: React.FC = async () => {
   const t = await getMessages();
 
   const session = await getServerSession();
-  const accessToken = await getApiAccessToken();
+  let accessToken: string | null = null;
+  if (session !== null) {
+    try {
+      accessToken = await getApiAccessToken();
+    } catch (error) {
+      if (!(error instanceof AuthNeiSessionUnavailableError)) throw error;
+    }
+  }
 
   if (session === null || !accessToken) {
     swal({

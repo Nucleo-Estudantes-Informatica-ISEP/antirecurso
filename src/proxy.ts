@@ -3,6 +3,7 @@ import { apiFetch } from '@/services/apiClient';
 import { readSessionToken } from '@/lib/session-cookie';
 import { NextRequest, NextResponse } from 'next/server';
 import { hasAuthNeiRole } from '@/lib/auth-nei-roles';
+import { isAuthNeiSessionActive } from '@/lib/zitadel-userinfo';
 
 export const config = {
   matcher: '/((?!api(?:/|$)|_next(?:/|$)|.*\\..*).*)'
@@ -35,10 +36,15 @@ export async function proxy(request: NextRequest) {
     const token = await readSessionToken(request.cookies.getAll());
     const accessToken = typeof token?.accessToken === 'string' ? token.accessToken : null;
     const isExpired =
+      token?.error === 'AuthNeiSessionEnded' ||
       token?.error === 'AccessTokenExpired' ||
       (typeof token?.accessTokenExpiresAt === 'number' && Date.now() >= token.accessTokenExpiresAt);
 
     if (!accessToken || isExpired || !hasAuthNeiRole(token ?? undefined, 'admin')) {
+      return rewrite('/');
+    }
+
+    if (!(await isAuthNeiSessionActive(token?.authNeiSessionId, accessToken).catch(() => false))) {
       return rewrite('/');
     }
 

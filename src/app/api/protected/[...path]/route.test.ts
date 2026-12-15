@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { GET, POST } from './route';
-import { getApiAccessToken } from '@/lib/server-auth';
+import { AuthNeiSessionUnavailableError, getApiAccessToken } from '@/lib/server-auth';
 import { forwardBackendRequest } from '@/lib/backend-proxy';
 
-vi.mock('@/lib/server-auth', () => ({ getApiAccessToken: vi.fn() }));
+vi.mock('@/lib/server-auth', () => {
+  class AuthNeiSessionUnavailableError extends Error {}
+  return { getApiAccessToken: vi.fn(), AuthNeiSessionUnavailableError };
+});
 vi.mock('@/lib/backend-proxy', () => ({ forwardBackendRequest: vi.fn() }));
 
 describe('protected BFF browser requests', () => {
@@ -41,5 +44,25 @@ describe('protected BFF browser requests', () => {
     expect((await POST(request, params)).status).toBe(200);
     expect((await GET(new NextRequest(url), params)).status).toBe(405);
     expect(forwardBackendRequest).toHaveBeenCalledOnce();
+  });
+
+  it('returns non-cacheable 401 when the session is missing or ended', async () => {
+    vi.mocked(getApiAccessToken).mockResolvedValue(null);
+    const res = await GET(new NextRequest('https://web.test/api/protected/user'), {
+      params: Promise.resolve({ path: ['user'] })
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(forwardBackendRequest).not.toHaveBeenCalled();
+  });
+
+  it('returns non-cacheable 503 when AuthNEI session verification is unavailable', async () => {
+    vi.mocked(getApiAccessToken).mockRejectedValue(new AuthNeiSessionUnavailableError());
+    const res = await GET(new NextRequest('https://web.test/api/protected/user'), {
+      params: Promise.resolve({ path: ['user'] })
+    });
+    expect(res.status).toBe(503);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(forwardBackendRequest).not.toHaveBeenCalled();
   });
 });
