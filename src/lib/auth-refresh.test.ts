@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JWT } from 'next-auth/jwt';
 
-import { refreshAccessToken } from './auth';
+import { refreshAccessToken, validateAuthNeiSession } from './auth';
 
 describe('access-token refresh', () => {
   afterEach(() => {
@@ -55,5 +55,45 @@ describe('access-token refresh', () => {
     expect(userInfoRequests).toHaveLength(1);
     expect(first.accessToken).toBe('new-access-token');
     expect(second.refreshToken).toBe('new-refresh-token');
+  });
+
+  it('rejects a renewed token when its original AuthNEI session has ended', async () => {
+    vi.stubEnv('AUTH_ISSUER_URL', 'https://auth.example.test');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ access_token: 'fresh-access-token', expires_in: 3600 })
+      )
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await validateAuthNeiSession({
+      authNeiSessionId: 'original-session',
+      accessToken: 'expired-access-token',
+      accessTokenExpiresAt: 1,
+      refreshToken: 'still-valid-refresh-token'
+    });
+
+    expect(token.error).toBe('AuthNeiSessionEnded');
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'https://auth.example.test/v2/sessions/original-session',
+      expect.objectContaining({ headers: { Authorization: 'Bearer fresh-access-token' } })
+    );
+    vi.unstubAllEnvs();
+  });
+
+  it('allows a verified session again after a temporary AuthNEI outage', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ session: { id: 'existing-session' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const current = { accessToken: 'access-token', authNeiSessionId: 'existing-session' };
+
+    const unavailable = await validateAuthNeiSession(current);
+    expect(unavailable.error).toBe('AuthNeiSessionUnavailable');
+    expect(await validateAuthNeiSession(unavailable)).toMatchObject(current);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

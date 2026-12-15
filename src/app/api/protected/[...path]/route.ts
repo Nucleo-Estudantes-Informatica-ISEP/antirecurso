@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SERVER_API_BASE_URL } from '@/services/api';
-import { getApiAccessToken } from '@/lib/server-auth';
+import { AuthNeiSessionUnavailableError, getApiAccessToken } from '@/lib/server-auth';
 import { isSameOriginRequest } from '@/lib/request-origin';
 import { forwardBackendRequest } from '@/lib/backend-proxy';
 
@@ -24,7 +24,13 @@ async function proxyRequest(
   } else if (!isSameOriginRequest(request)) {
     return NextResponse.json({ message: 'Request origin is not allowed' }, { status: 403 });
   }
-  const accessToken = await getApiAccessToken();
+  let accessToken: string | null;
+  try {
+    accessToken = await getApiAccessToken();
+  } catch (error) {
+    if (!(error instanceof AuthNeiSessionUnavailableError)) throw error;
+    return NextResponse.json({ message: 'Session check unavailable' }, { status: 503 });
+  }
 
   if (!accessToken) {
     return NextResponse.json({ message: 'Authentication required' }, { status: 401 });

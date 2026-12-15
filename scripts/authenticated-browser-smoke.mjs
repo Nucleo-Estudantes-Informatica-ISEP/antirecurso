@@ -22,6 +22,7 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 20
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'fixture', alg: 'RS256', use: 'sig' };
 const claims = {
   sub: 'fixture-student',
+  sid: 'fixture-authnei-session',
   email: student.email,
   email_verified: true,
   name: student.name
@@ -67,6 +68,7 @@ const server = createServer((req, res) => {
   }
   if (url.pathname === '/keys') body = { keys: [jwk] };
   if (url.pathname === '/oidc/v1/userinfo') body = claims;
+  if (url.pathname === `/v2/sessions/${claims.sid}`) body = { session: { id: claims.sid } };
   if (url.pathname === '/authorize') {
     authorization = url.searchParams;
     res.setHeader('content-type', 'text/html');

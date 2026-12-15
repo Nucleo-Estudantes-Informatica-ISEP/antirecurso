@@ -37,3 +37,24 @@ export async function fetchAuthNeiRolesFromUserInfo(
   const claims = await fetchAuthNeiUserInfo(options);
   return getAuthNeiRoles(claims);
 }
+
+export async function isAuthNeiSessionActive(
+  sessionId: string | undefined,
+  accessToken: string | undefined
+): Promise<boolean> {
+  if (!sessionId || !accessToken) return false;
+
+  const issuer = process.env.AUTH_ISSUER_URL?.replace(/\/+$/, '');
+  const response = await fetch(`${issuer}/v2/sessions/${encodeURIComponent(sessionId)}`, {
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(5000),
+    headers: { Authorization: `Bearer ${accessToken}` }
+  });
+  if (response.status === 401 || response.status === 404) return false;
+  if (!response.ok) throw new Error(`AuthNEI session check failed with HTTP ${response.status}`);
+
+  const { session } = await response.json();
+  if (session?.id !== sessionId) return false;
+  return !session.expirationDate || Date.parse(session.expirationDate) > Date.now();
+}

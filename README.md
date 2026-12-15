@@ -227,11 +227,13 @@ Without a reachable backend and valid auth configuration, the app will render in
 The app uses a JWT session strategy:
 
 - NextAuth stores provider access and refresh tokens in its encrypted JWT. Deployments use Secure session cookies over HTTPS.
+- The web client also requests ZITADEL's `urn:zitadel:iam:org:project:id:zitadel:aud` scope so it can check the original AuthNEI session before granting access. Existing web sessions created before this change require signing in again.
 - server helpers in [`src/lib/server-auth.ts`](src/lib/server-auth.ts) read those tokens from cookies
 - authenticated server components fetch user data from the backend before rendering
 - `/api/protected/*` attaches the provider access token on the server and checks `Origin` against `NEXTAUTH_URL` for mutations. Signed-in exam generation uses POST. `/api/public/*` forwards requests without credentials.
 - The proxy streams request bodies with a 1 MiB limit for normal bodies and a 64 MiB limit for authenticated PDF uploads with a declared length.
 - Logout requests revocation in Adonis and AuthNEI before NextAuth clears its cookie. The browser receives a non-cacheable provider end-session URL with the registered client ID and redirect URI.
+- Signing out of AuthNEI invalidates protected web requests. An open AntiRecurso tab checks on return to the tab and once per minute while visible. On staging, sign out from the AuthNEI account tab, return to AntiRecurso, and verify that the profile menu disappears and a protected request returns `401`.
 - concurrent refreshes are deduplicated within each web process while the refresh is in flight
 - writable requests persist refreshed session cookies. A failed refresh marks the session expired and protected requests reject it.
 
