@@ -68,8 +68,19 @@ const server = createServer((req, res) => {
   }
   if (url.pathname === '/keys') body = { keys: [jwk] };
   if (url.pathname === '/oidc/v1/userinfo') body = claims;
-  if (url.pathname === `/v2/sessions/${claims.sid}`) body = { session: { id: claims.sid } };
+  if (url.pathname === `/v2/sessions/${claims.sid}`) {
+    if (req.headers.authorization !== `Bearer ${accessToken}`) {
+      res.statusCode = 401;
+      return res.end(JSON.stringify({ message: 'Missing or invalid session check token' }));
+    }
+    body = { session: { id: claims.sid } };
+  }
   if (url.pathname === '/authorize') {
+    const scopes = (url.searchParams.get('scope') ?? '').split(/\s+/);
+    if (!scopes.includes('urn:zitadel:iam:org:project:id:zitadel:aud')) {
+      res.statusCode = 400;
+      return res.end('Missing ZITADEL audience scope');
+    }
     authorization = url.searchParams;
     res.setHeader('content-type', 'text/html');
     return res.end(

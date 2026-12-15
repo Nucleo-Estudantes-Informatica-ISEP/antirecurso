@@ -38,13 +38,15 @@ export async function fetchAuthNeiRolesFromUserInfo(
   return getAuthNeiRoles(claims);
 }
 
-export async function isAuthNeiSessionActive(
-  sessionId: string | undefined,
-  accessToken: string | undefined
-): Promise<boolean> {
-  if (!sessionId || !accessToken) return false;
+const sessionCheckRequests = new Map<string, Promise<boolean>>();
 
-  const issuer = process.env.AUTH_ISSUER_URL?.replace(/\/+$/, '');
+async function requestAuthNeiSessionActive(
+  sessionId: string,
+  accessToken: string
+): Promise<boolean> {
+  const issuer = process.env.AUTH_ISSUER_URL?.trim().replace(/\/+$/, '');
+  if (!issuer) throw new Error('AUTH_ISSUER_URL is not configured');
+
   const response = await fetch(`${issuer}/v2/sessions/${encodeURIComponent(sessionId)}`, {
     cache: 'no-store',
     redirect: 'error',
@@ -57,4 +59,21 @@ export async function isAuthNeiSessionActive(
   const { session } = await response.json();
   if (session?.id !== sessionId) return false;
   return !session.expirationDate || Date.parse(session.expirationDate) > Date.now();
+}
+
+export async function isAuthNeiSessionActive(
+  sessionId: string | undefined,
+  accessToken: string | undefined
+): Promise<boolean> {
+  if (!sessionId || !accessToken) return false;
+
+  const key = `${sessionId}:${accessToken}`;
+  const inFlight = sessionCheckRequests.get(key);
+  if (inFlight) return inFlight;
+
+  const request = requestAuthNeiSessionActive(sessionId, accessToken).finally(() => {
+    sessionCheckRequests.delete(key);
+  });
+  sessionCheckRequests.set(key, request);
+  return request;
 }

@@ -82,3 +82,15 @@ it('denies admin access after the AuthNEI session ends', async () => {
   expect(isAuthNeiSessionActive).toHaveBeenCalledWith('ended-session', 'token');
   expect(apiFetch).not.toHaveBeenCalled();
 });
+
+it('fails closed on admin routes when the AuthNEI session check throws', async () => {
+  vi.mocked(readSessionToken).mockResolvedValue({
+    accessToken: 'token',
+    authNeiRoles: ['admin'],
+    authNeiSessionId: 'active-session'
+  });
+  vi.mocked(isAuthNeiSessionActive).mockRejectedValue(new Error('AuthNEI 503'));
+  const res = await proxy(new NextRequest('http://localhost/en/admin/users'));
+  expect(res.headers.get('x-middleware-rewrite')).toBe('http://localhost/');
+  expect(apiFetch).not.toHaveBeenCalled();
+});

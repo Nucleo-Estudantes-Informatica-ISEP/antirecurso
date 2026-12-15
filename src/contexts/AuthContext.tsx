@@ -30,6 +30,7 @@ interface AuthContextProviderProps {
 
 const AuthContext = createContext<AuthContextData>({} as AuthContextData);
 const SESSION_CHECK_INTERVAL_MS = 60_000;
+const SESSION_CHECK_COOLDOWN_MS = 2_500;
 
 export function AuthContextProvider({ children, ...props }: AuthContextProviderProps) {
   const [isLoading, setIsLoading] = useState(true);
@@ -37,10 +38,12 @@ export function AuthContextProvider({ children, ...props }: AuthContextProviderP
   const [user, setUser] = useState<User | null>(null);
   const [recoveryRequired, setRecoveryRequired] = useState(false);
   const pendingRequest = useRef<AbortController | null>(null);
+  const lastBackgroundCheckAt = useRef<number>(0);
 
   const clear = useCallback(() => {
     pendingRequest.current?.abort();
     pendingRequest.current = null;
+    lastBackgroundCheckAt.current = 0;
     setUser(null);
     setToken(null);
     setRecoveryRequired(false);
@@ -49,7 +52,12 @@ export function AuthContextProvider({ children, ...props }: AuthContextProviderP
 
   const checkSession = useCallback(
     async (background = false) => {
-      if (background && pendingRequest.current) return;
+      if (background) {
+        if (pendingRequest.current) return;
+        const now = Date.now();
+        if (now - lastBackgroundCheckAt.current < SESSION_CHECK_COOLDOWN_MS) return;
+        lastBackgroundCheckAt.current = now;
+      }
       pendingRequest.current?.abort();
       const request = new AbortController();
       pendingRequest.current = request;

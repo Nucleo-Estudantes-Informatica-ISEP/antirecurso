@@ -29,11 +29,17 @@ async function proxyRequest(
     accessToken = await getApiAccessToken();
   } catch (error) {
     if (!(error instanceof AuthNeiSessionUnavailableError)) throw error;
-    return NextResponse.json({ message: 'Session check unavailable' }, { status: 503 });
+    return NextResponse.json(
+      { message: 'Session check unavailable' },
+      { status: 503, headers: { 'cache-control': 'private, no-store' } }
+    );
   }
 
   if (!accessToken) {
-    return NextResponse.json({ message: 'Authentication required' }, { status: 401 });
+    return NextResponse.json(
+      { message: 'Authentication required' },
+      { status: 401, headers: { 'cache-control': 'private, no-store' } }
+    );
   }
 
   return forwardBackendRequest({

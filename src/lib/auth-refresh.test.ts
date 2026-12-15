@@ -6,6 +6,7 @@ import { refreshAccessToken, validateAuthNeiSession } from './auth';
 describe('access-token refresh', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it('coalesces concurrent refreshes for the same rotating token', async () => {
@@ -80,10 +81,10 @@ describe('access-token refresh', () => {
       'https://auth.example.test/v2/sessions/original-session',
       expect.objectContaining({ headers: { Authorization: 'Bearer fresh-access-token' } })
     );
-    vi.unstubAllEnvs();
   });
 
   it('allows a verified session again after a temporary AuthNEI outage', async () => {
+    vi.stubEnv('AUTH_ISSUER_URL', 'https://auth.example.test');
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
@@ -95,5 +96,9 @@ describe('access-token refresh', () => {
     expect(unavailable.error).toBe('AuthNeiSessionUnavailable');
     expect(await validateAuthNeiSession(unavailable)).toMatchObject(current);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'https://auth.example.test/v2/sessions/existing-session',
+      expect.objectContaining({ headers: { Authorization: 'Bearer access-token' } })
+    );
   });
 });

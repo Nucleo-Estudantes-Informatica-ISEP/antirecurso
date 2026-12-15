@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
 import type { JWT } from 'next-auth/jwt';
@@ -16,20 +17,22 @@ export async function getAppAuthSession() {
   return getServerSession(authOptions);
 }
 
-export async function getApiAccessToken() {
+const resolveApiAccessToken = cache(async (): Promise<string | null> => {
   const jwtSession = await getJwtSessionFromCookies();
   if (!jwtSession) return null;
 
   const previous = jwtSession.token;
   const token = await validateAuthNeiSession(previous);
-  if (token.error === 'AuthNeiSessionEnded') {
+  if (token.error === 'AuthNeiSessionEnded' || token.error === 'AccessTokenExpired') {
     await writeSessionCookieIfPossible(jwtSession, '');
     return null;
   }
   if (token.accessToken !== previous.accessToken && process.env.AUTH_SECRET) {
     const { encode } = await import('next-auth/jwt');
+    const persistedToken =
+      token.error === 'AuthNeiSessionUnavailable' ? { ...token, error: undefined } : token;
     const encodedToken = await encode({
-      token,
+      token: persistedToken,
       secret: process.env.AUTH_SECRET,
       maxAge: SESSION_MAX_AGE_SECONDS
     });
@@ -37,6 +40,10 @@ export async function getApiAccessToken() {
   }
   if (token.error === 'AuthNeiSessionUnavailable') throw new AuthNeiSessionUnavailableError();
   return token.error ? null : (token.accessToken ?? null);
+});
+
+export async function getApiAccessToken() {
+  return resolveApiAccessToken();
 }
 
 export class AuthNeiSessionUnavailableError extends Error {}

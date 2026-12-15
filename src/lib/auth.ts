@@ -19,13 +19,21 @@ const requiredEnv = {
   authIssuerUrl: process.env.AUTH_ISSUER_URL ?? ''
 };
 
+const ZITADEL_AUDIENCE_SCOPE = 'urn:zitadel:iam:org:project:id:zitadel:aud';
+const DEFAULT_AUTH_SCOPES = 'openid email profile offline_access';
+
+function buildAuthScopes(rawScopes: string | undefined): string {
+  const baseScopes = rawScopes?.trim() ? rawScopes : DEFAULT_AUTH_SCOPES;
+  return Array.from(new Set([...baseScopes.split(/\s+/).filter(Boolean), ZITADEL_AUDIENCE_SCOPE])).join(' ');
+}
+
 const zitadelProviderConfig: Parameters<typeof ZitadelProvider>[0] = {
   clientId: requiredEnv.authClientId,
   issuer: requiredEnv.authIssuerUrl,
   clientSecret: process.env.AUTH_CLIENT_SECRET ?? '',
   authorization: {
     params: {
-      scope: `${process.env.AUTH_SCOPES ?? 'openid email profile offline_access'} urn:zitadel:iam:org:project:id:zitadel:aud`
+      scope: buildAuthScopes(process.env.AUTH_SCOPES)
     }
   }
 };
@@ -209,7 +217,8 @@ export const authOptions: NextAuthOptions = {
     },
     async jwt({ token, account, profile }) {
       if (account) {
-        token.authNeiSessionId = typeof profile?.sid === 'string' ? profile.sid : undefined;
+        token.authNeiSessionId =
+          typeof profile?.sid === 'string' && profile.sid.trim() ? profile.sid.trim() : undefined;
         token.accessToken = account.access_token;
         token.accessTokenExpiresAt = account.expires_at ? account.expires_at * 1000 : undefined;
         token.refreshToken = account.refresh_token;
