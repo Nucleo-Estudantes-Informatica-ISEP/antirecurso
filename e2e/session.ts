@@ -7,13 +7,15 @@ export const sessionCookieName = '__Secure-next-auth.session-token';
 export async function signIn(page: Page, role: 'student' | 'admin') {
   const secret = process.env.E2E_SESSION_SECRET;
   if (!secret) throw new Error('Playwright did not initialize the session secret');
+  const sessionId = randomUUID();
   const value = await encode({
     secret,
     maxAge: 600,
     token: {
       sub: role,
       name: role === 'student' ? 'Practice Student' : 'Practice Admin',
-      accessToken: role + ':' + randomUUID(),
+      accessToken: role + ':' + sessionId,
+      authNeiSessionId: sessionId,
       accessTokenExpiresAt: Date.now() + 600_000,
       authNeiRoles: role === 'admin' ? ['admin'] : []
     }
@@ -28,4 +30,5 @@ export async function signIn(page: Page, role: 'student' | 'admin') {
       httpOnly: true
     }
   ]);
+  return sessionId;
 }

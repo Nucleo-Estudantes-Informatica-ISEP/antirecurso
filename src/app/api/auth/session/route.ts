@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { CLIENT_SESSION_TOKEN, getApiAccessToken } from '@/lib/server-auth';
+import {
+  AuthNeiSessionUnavailableError,
+  CLIENT_SESSION_TOKEN,
+  getApiAccessToken
+} from '@/lib/server-auth';
 import { apiFetch } from '@/services/apiClient';
 
 const cacheHeaders = { 'cache-control': 'private, no-store' };
@@ -7,7 +11,13 @@ const cacheHeaders = { 'cache-control': 'private, no-store' };
 const authDebugEnabled = process.env.AUTH_DEBUG === 'true';
 
 export async function GET() {
-  const accessToken = await getApiAccessToken();
+  let accessToken: string | null;
+  try {
+    accessToken = await getApiAccessToken();
+  } catch (error) {
+    if (!(error instanceof AuthNeiSessionUnavailableError)) throw error;
+    return new NextResponse(null, { status: 503, headers: cacheHeaders });
+  }
 
   if (authDebugEnabled) {
     console.info('[auth][session-route]', {

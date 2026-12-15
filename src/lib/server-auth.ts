@@ -1,13 +1,13 @@
+import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
 import type { JWT } from 'next-auth/jwt';
-import { authOptions, refreshAccessToken } from '@/lib/auth';
+import { authOptions, validateAuthNeiSession } from '@/lib/auth';
 import {
   buildSessionCookieUpdates,
   getSessionCookieConfig,
   readSessionToken
 } from '@/lib/session-cookie';
-import { shouldRefreshAccessToken } from '@/lib/token-lifetime';
 
 export const CLIENT_SESSION_TOKEN = 'server-session';
 const authDebugEnabled = process.env.AUTH_DEBUG === 'true';
@@ -17,55 +17,45 @@ export async function getAppAuthSession() {
   return getServerSession(authOptions);
 }
 
-export async function getApiAccessToken() {
+const resolveApiAccessToken = cache(async (): Promise<string | null> => {
   const jwtSession = await getJwtSessionFromCookies();
-  const token = jwtSession?.token;
+  if (!jwtSession) return null;
 
-  if (!token || !jwtSession) {
+  const previous = jwtSession.token;
+  const token = await validateAuthNeiSession(previous);
+  if (token.error === 'AuthNeiSessionEnded' || token.error === 'AccessTokenExpired') {
+    await writeSessionCookieIfPossible(jwtSession, '');
     return null;
   }
+  if (token.accessToken !== previous.accessToken && process.env.AUTH_SECRET) {
+    const { encode } = await import('next-auth/jwt');
+    const persistedToken =
+      token.error === 'AuthNeiSessionUnavailable' ? { ...token, error: undefined } : token;
+    const encodedToken = await encode({
+      token: persistedToken,
+      secret: process.env.AUTH_SECRET,
+      maxAge: SESSION_MAX_AGE_SECONDS
+    });
+    await writeSessionCookieIfPossible(jwtSession, encodedToken);
+  }
+  if (token.error === 'AuthNeiSessionUnavailable') throw new AuthNeiSessionUnavailableError();
+  return token.error ? null : (token.accessToken ?? null);
+});
 
-  if (isAccessTokenExpired(token)) {
-    if (token.refreshToken) {
-      const secret = process.env.AUTH_SECRET;
-      if (!secret) return null;
+export async function getApiAccessToken() {
+  return resolveApiAccessToken();
+}
 
-      if (authDebugEnabled) {
-        console.info('[auth][token] Access token expired, attempting to refresh...');
-      }
-      const refreshedToken = await refreshAccessToken(token);
-      if (
-        refreshedToken &&
-        refreshedToken.accessToken &&
-        refreshedToken.error !== 'AccessTokenExpired'
-      ) {
-        try {
-          const { encode } = await import('next-auth/jwt');
-          const encodedToken = await encode({
-            token: refreshedToken,
-            secret,
-            maxAge: SESSION_MAX_AGE_SECONDS
-          });
-          await writeSessionCookie(jwtSession, encodedToken);
+export class AuthNeiSessionUnavailableError extends Error {}
 
-          if (authDebugEnabled) {
-            console.info('[auth][token] Successfully updated session cookie with refreshed token.');
-          }
-        } catch (error) {
-          if (authDebugEnabled) {
-            console.warn(
-              '[auth][token] Failed to write refreshed token to cookies (expected in Server Components):',
-              error
-            );
-          }
-        }
-        return refreshedToken.accessToken;
-      }
+async function writeSessionCookieIfPossible(session: JwtSession, value: string) {
+  try {
+    await writeSessionCookie(session, value);
+  } catch (error) {
+    if (authDebugEnabled) {
+      console.warn('[auth][token] Could not update session cookies in this request:', error);
     }
-    return null;
   }
-
-  return typeof token.accessToken === 'string' ? token.accessToken : null;
 }
 
 type JwtSession = {
@@ -85,22 +75,6 @@ async function getJwtSessionFromCookies(): Promise<JwtSession | null> {
     token,
     existingCookieNames: allCookies.map(({ name }) => name)
   };
-}
-
-export function isAccessTokenExpired(token: JWT | null) {
-  if (!token || typeof token.accessToken !== 'string') {
-    return true;
-  }
-
-  if (token.error === 'AccessTokenExpired') {
-    return true;
-  }
-
-  if (shouldRefreshAccessToken(token.accessTokenExpiresAt)) {
-    return true;
-  }
-
-  return false;
 }
 
 async function writeSessionCookie(session: JwtSession, encodedToken: string) {

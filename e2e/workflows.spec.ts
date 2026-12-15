@@ -262,6 +262,30 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('@AntiRecurso:consent', 'yes'));
 });
 
+test('returning from AuthNEI sign-out clears the app session and denies protected access', async ({
+  page
+}) => {
+  const sessionId = await signIn(page, 'student');
+  await page.goto('/en');
+  await expect(page.getByRole('button', { name: 'Profile', exact: true })).toBeVisible();
+  const [sessionCookie] = (await page.context().cookies()).filter(
+    ({ name }) => name === '__Secure-next-auth.session-token'
+  );
+
+  const logout = await page.request.delete(`http://127.0.0.1:43189/v2/sessions/${sessionId}`);
+  expect(logout.ok()).toBe(true);
+
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('button', { name: 'Profile', exact: true })).toHaveCount(0);
+  expect(await page.context().cookies()).not.toContainEqual(
+    expect.objectContaining({ name: '__Secure-next-auth.session-token' })
+  );
+
+  await page.context().addCookies([sessionCookie]);
+  const protectedResponse = await page.request.get('/api/protected/user');
+  expect(protectedResponse.status()).toBe(401);
+});
+
 test('guest browses subjects, completes a random exam and sees the result', async ({ page }) => {
   await pauseGaugeSweepOnStart(page);
   await page.goto('/en');

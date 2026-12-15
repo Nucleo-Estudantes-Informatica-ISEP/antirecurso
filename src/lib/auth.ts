@@ -5,7 +5,11 @@ import { getAuthNeiRoles, getAuthNeiRolesFromJwt } from './auth-nei-roles';
 import { apiFetch } from '@/services/apiClient';
 import { getSessionCookieConfig } from './session-cookie';
 import { shouldRefreshAccessToken } from './token-lifetime';
-import { fetchAuthNeiRolesFromUserInfo, fetchAuthNeiUserInfo } from './zitadel-userinfo';
+import {
+  fetchAuthNeiRolesFromUserInfo,
+  fetchAuthNeiUserInfo,
+  isAuthNeiSessionActive
+} from './zitadel-userinfo';
 
 const authDebugEnabled = process.env.AUTH_DEBUG === 'true';
 const refreshRequests = new Map<string, Promise<JWT>>();
@@ -15,13 +19,21 @@ const requiredEnv = {
   authIssuerUrl: process.env.AUTH_ISSUER_URL ?? ''
 };
 
+const ZITADEL_AUDIENCE_SCOPE = 'urn:zitadel:iam:org:project:id:zitadel:aud';
+const DEFAULT_AUTH_SCOPES = 'openid email profile offline_access';
+
+function buildAuthScopes(rawScopes: string | undefined): string {
+  const baseScopes = rawScopes?.trim() ? rawScopes : DEFAULT_AUTH_SCOPES;
+  return Array.from(new Set([...baseScopes.split(/\s+/).filter(Boolean), ZITADEL_AUDIENCE_SCOPE])).join(' ');
+}
+
 const zitadelProviderConfig: Parameters<typeof ZitadelProvider>[0] = {
   clientId: requiredEnv.authClientId,
   issuer: requiredEnv.authIssuerUrl,
   clientSecret: process.env.AUTH_CLIENT_SECRET ?? '',
   authorization: {
     params: {
-      scope: process.env.AUTH_SCOPES ?? 'openid email profile offline_access'
+      scope: buildAuthScopes(process.env.AUTH_SCOPES)
     }
   }
 };
@@ -205,6 +217,8 @@ export const authOptions: NextAuthOptions = {
     },
     async jwt({ token, account, profile }) {
       if (account) {
+        token.authNeiSessionId =
+          typeof profile?.sid === 'string' && profile.sid.trim() ? profile.sid.trim() : undefined;
         token.accessToken = account.access_token;
         token.accessTokenExpiresAt = account.expires_at ? account.expires_at * 1000 : undefined;
         token.refreshToken = account.refresh_token;
@@ -228,6 +242,8 @@ export const authOptions: NextAuthOptions = {
         (typeof profile?.email === 'string' ? profile.email : undefined) ?? token.userEmail;
       token.userName =
         (typeof profile?.name === 'string' ? profile.name : undefined) ?? token.userName;
+
+      if (!account) return validateAuthNeiSession(token);
 
       const isExpired = shouldRefreshAccessToken(token.accessTokenExpiresAt);
 
@@ -257,6 +273,7 @@ export const authOptions: NextAuthOptions = {
       return token;
     },
     async session({ session, token }) {
+      if (token.error) delete session.user;
       if (session.user) {
         session.user.id = typeof token.sub === 'string' ? token.sub : undefined;
         session.user.email =
@@ -271,3 +288,24 @@ export const authOptions: NextAuthOptions = {
     }
   }
 };
+
+export async function validateAuthNeiSession(token: JWT): Promise<JWT> {
+  if (token.error === 'AuthNeiSessionEnded') return token;
+  if (!token.authNeiSessionId) return { ...token, error: 'AuthNeiSessionEnded' };
+
+  const current =
+    token.error === 'AccessTokenExpired' || shouldRefreshAccessToken(token.accessTokenExpiresAt)
+      ? await refreshAccessToken(token)
+      : token;
+  if (current.error === 'AccessTokenExpired') return current;
+
+  // A refresh grant can outlive the separate AuthNEI browser session.
+  try {
+    if (!(await isAuthNeiSessionActive(current.authNeiSessionId, current.accessToken))) {
+      return { ...current, error: 'AuthNeiSessionEnded' };
+    }
+    return current.error ? { ...current, error: undefined } : current;
+  } catch {
+    return { ...current, error: 'AuthNeiSessionUnavailable' };
+  }
+}

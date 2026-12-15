@@ -41,6 +41,7 @@ const pagination = {
 };
 const modes = ['default', 'realistic', 'new', 'wrong', 'hard', 'custom'];
 const saved = new Map();
+const endedSessions = new Set();
 
 async function readJson(request) {
   let body = '';
@@ -64,6 +65,18 @@ createServer(async (request, response) => {
   const key = (mode) => `${token}:${mode}`;
   const mode = searchParams.get('mode');
   try {
+    if (pathname.startsWith('/v2/sessions/')) {
+      const id = pathname.slice('/v2/sessions/'.length);
+      if (request.method === 'DELETE') {
+        endedSessions.add(id);
+        return json(200, {});
+      }
+      if (request.method === 'GET') {
+        return actor && token.endsWith(`:${id}`) && !endedSessions.has(id)
+          ? json(200, { session: { id } })
+          : json(404, {});
+      }
+    }
     switch (route) {
       case 'GET /health':
         return json(200, {});

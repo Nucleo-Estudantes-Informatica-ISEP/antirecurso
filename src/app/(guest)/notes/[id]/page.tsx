@@ -4,7 +4,7 @@ import NoteCard from '@/components/notes/NoteCard';
 import ProtectedResourceError from '@/components/ProtectedResourceError';
 import Custom403 from '@/components/pages/Custom403';
 import { Badge } from '@/components/ui/badge';
-import { getApiAccessToken } from '@/lib/server-auth';
+import { AuthNeiSessionUnavailableError, getApiAccessToken } from '@/lib/server-auth';
 import fetchNotes from '@/services/fetchNotes';
 import { ApiResponseError } from '@/services/apiClient';
 import { BookOpen, Mail } from 'lucide-react';
@@ -20,7 +20,20 @@ const SubjectNotes: React.FC<SubjectNotesProps> = async ({ params }) => {
 
   const { id } = await params;
   if (!/^\d+$/.test(id)) notFound();
-  const token = await getApiAccessToken();
+
+  let token: string | null;
+  try {
+    token = await getApiAccessToken();
+  } catch (error) {
+    if (error instanceof AuthNeiSessionUnavailableError) {
+      return (
+        <section className="container py-10">
+          <ProtectedResourceError status={503} />
+        </section>
+      );
+    }
+    throw error;
+  }
 
   if (!token) {
     return <Custom403 />;
