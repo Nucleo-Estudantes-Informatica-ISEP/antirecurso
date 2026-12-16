@@ -18,6 +18,7 @@ vi.mock('next/link', () => ({
 }));
 afterEach(() => {
   cleanup();
+  window.sessionStorage.clear();
   vi.clearAllMocks();
   current.query = '';
 });
@@ -75,6 +76,36 @@ it('shows a retry after an AuthNEI error without starting another redirect', () 
   );
 
   expect(screen.getByRole('alert')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+    'href',
+    '/en/login?callbackUrl=%2Fen%2Fprofile'
+  );
+  expect(signIn).not.toHaveBeenCalled();
+});
+
+it('automatically retries OAuthCallback once while preserving callbackUrl, then falls back to manual retry', async () => {
+  current.query = 'error=OAuthCallback&callbackUrl=%2Fen%2Fprofile';
+  const firstRender = render(
+    <LanguageProvider lang="en">
+      <Login />
+    </LanguageProvider>
+  );
+
+  await waitFor(() =>
+    expect(signIn).toHaveBeenCalledWith('zitadel', { callbackUrl: '/en/profile' })
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+  firstRender.unmount();
+  vi.mocked(signIn).mockClear();
+
+  render(
+    <LanguageProvider lang="en">
+      <Login />
+    </LanguageProvider>
+  );
+
+  await waitFor(() => expect(screen.getByRole('alert')).toBeVisible());
   expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
     'href',
     '/en/login?callbackUrl=%2Fen%2Fprofile'

@@ -27,10 +27,16 @@ function buildAuthScopes(rawScopes: string | undefined): string {
   return Array.from(new Set([...baseScopes.split(/\s+/).filter(Boolean), ZITADEL_AUDIENCE_SCOPE])).join(' ');
 }
 
+const OAUTH_CHECK_COOKIE_MAX_AGE_SECONDS = 30 * 60;
+const OAUTH_HTTP_TIMEOUT_MS = 10_000;
+
 const zitadelProviderConfig: Parameters<typeof ZitadelProvider>[0] = {
   clientId: requiredEnv.authClientId,
   issuer: requiredEnv.authIssuerUrl,
   clientSecret: process.env.AUTH_CLIENT_SECRET ?? '',
+  httpOptions: {
+    timeout: OAUTH_HTTP_TIMEOUT_MS
+  },
   authorization: {
     params: {
       scope: buildAuthScopes(process.env.AUTH_SCOPES)
@@ -172,9 +178,34 @@ async function revokeSession(token: JWT) {
   }
 }
 
+const useSecureCookies = getSessionCookieConfig().secureCookie;
+const oauthCookiePrefix = useSecureCookies ? '__Secure-' : '';
+
 export const authOptions: NextAuthOptions = {
   secret: process.env.AUTH_SECRET,
-  useSecureCookies: getSessionCookieConfig().secureCookie,
+  useSecureCookies,
+  cookies: {
+    pkceCodeVerifier: {
+      name: `${oauthCookiePrefix}next-auth.pkce.code_verifier`,
+      options: {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        secure: useSecureCookies,
+        maxAge: OAUTH_CHECK_COOKIE_MAX_AGE_SECONDS
+      }
+    },
+    state: {
+      name: `${oauthCookiePrefix}next-auth.state`,
+      options: {
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/',
+        secure: useSecureCookies,
+        maxAge: OAUTH_CHECK_COOKIE_MAX_AGE_SECONDS
+      }
+    }
+  },
   events: {
     async signOut(message) {
       if ('token' in message && message.token) await revokeSession(message.token);
