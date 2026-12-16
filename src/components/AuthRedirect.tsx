@@ -6,27 +6,26 @@ import { localDestination, startAuthNei } from '@/lib/client-auth-actions';
 import { useSearchParams } from 'next/navigation';
 import AuthLink from './AuthLink';
 import { Button } from './ui/button';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 const OAUTH_CALLBACK_RETRY_KEY = '@AntiRecurso:oauthCallbackRetry';
-const OAUTH_CALLBACK_RETRY_TTL_MS = 2 * 60 * 1000;
+
+const emptySubscribe = () => () => {};
+const getClientOrigin = () => window.location.origin;
+const getServerOrigin = () => undefined;
 
 function consumeOAuthCallbackRetry(resolvedDestination: string): boolean {
   try {
     const raw = window.sessionStorage.getItem(OAUTH_CALLBACK_RETRY_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as { destination?: string; at?: number } | null;
-      if (
-        parsed?.destination === resolvedDestination &&
-        typeof parsed.at === 'number' &&
-        Date.now() - parsed.at < OAUTH_CALLBACK_RETRY_TTL_MS
-      ) {
+      const parsed = JSON.parse(raw) as { destination?: string; used?: boolean } | null;
+      if (parsed?.destination === resolvedDestination && parsed.used === true) {
         return false;
       }
     }
     window.sessionStorage.setItem(
       OAUTH_CALLBACK_RETRY_KEY,
-      JSON.stringify({ destination: resolvedDestination, at: Date.now() })
+      JSON.stringify({ destination: resolvedDestination, used: true })
     );
     return true;
   } catch {
@@ -52,8 +51,9 @@ export default function AuthRedirect({
   const lang = useLanguage();
   const t = useMessages();
   const searchParams = useSearchParams();
+  const clientOrigin = useSyncExternalStore(emptySubscribe, getClientOrigin, getServerOrigin);
   const destination = searchParams.get('callbackUrl');
-  const safeDestination = localDestination(destination);
+  const safeDestination = localDestination(destination, clientOrigin);
   const fallbackDestination = localizedPath('/', lang);
   const resolvedDestination = safeDestination ?? fallbackDestination;
   const errorCode = searchParams.get('error');
@@ -63,6 +63,17 @@ export default function AuthRedirect({
   const [retryingCallback, setRetryingCallback] = useState(
     () => !register && errorCode === 'OAuthCallback'
   );
+
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        started.current = false;
+        setRetryingCallback(false);
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
 
   useEffect(() => {
     if (started.current) return;

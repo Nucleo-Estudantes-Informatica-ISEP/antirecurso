@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { StrictMode } from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { signIn } from 'next-auth/react';
 import { LanguageProvider } from '@/i18n/client';
@@ -239,4 +239,53 @@ it('configures extended OAuth callback timeout and 30-minute state/PKCE cookies'
     path: '/',
     maxAge: 1800
   });
+});
+
+it('does not repeat OAuthCallback auto-retry after time elapses, rejects auth entry callbackUrls, and reveals fallback on persisted pageshow', async () => {
+  vi.useFakeTimers();
+  try {
+    current.query = 'error=OAuthCallback&callbackUrl=%2Fen%2Fprofile';
+    const first = render(
+      <LanguageProvider lang="en">
+        <Login />
+      </LanguageProvider>
+    );
+    expect(signIn).toHaveBeenCalledWith('zitadel', { callbackUrl: '/en/profile' });
+
+    // Browser Back restoring from bfcache must reveal the manual fallback.
+    const persistedEvent = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(persistedEvent, 'persisted', { value: true });
+    act(() => {
+      window.dispatchEvent(persistedEvent);
+    });
+    expect(screen.getByRole('alert')).toBeVisible();
+    first.unmount();
+
+    // Even after 5 minutes, the same flow's second OAuthCallback must not auto-retry again.
+    vi.advanceTimersByTime(5 * 60 * 1000);
+    vi.mocked(signIn).mockClear();
+    render(
+      <LanguageProvider lang="en">
+        <Login />
+      </LanguageProvider>
+    );
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(signIn).not.toHaveBeenCalled();
+
+    // Same-origin auth entry endpoints must not be accepted as post-login destinations.
+    cleanup();
+    window.sessionStorage.clear();
+    vi.mocked(signIn).mockClear();
+    current.query = new URLSearchParams({
+      callbackUrl: `${window.location.origin}/api/auth/signin`
+    }).toString();
+    render(
+      <LanguageProvider lang="en">
+        <Login />
+      </LanguageProvider>
+    );
+    expect(signIn).toHaveBeenCalledWith('zitadel', { callbackUrl: '/en' });
+  } finally {
+    vi.useRealTimers();
+  }
 });
