@@ -220,21 +220,38 @@ const server = createServer((req, res) => {
     // Transient OAuthCallback failure automatically retries once and preserves the destination.
     failTokenExchangeCount = 1;
     await page.goto(app + '/en/login?callbackUrl=' + encodeURIComponent('/en/exams'));
-    await page.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
     await page.waitForURL(api + '/authorize?*');
+    const firstTransientAuthorizeUrl = page.url();
+    await page.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
+    await page.waitForURL(
+      (url) => url.href.startsWith(api + '/authorize?') && url.href !== firstTransientAuthorizeUrl
+    );
     await page.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
     await page.waitForURL(app + '/en/exams');
+    assert.equal(failTokenExchangeCount, 0);
 
     // Persistent OAuthCallback failure stops after one auto-retry and shows the manual fallback.
-    const persistentPage = await browser.newPage({ reducedMotion: 'reduce' });
+    const persistentPage = await browser.newPage({
+      reducedMotion: 'reduce',
+      locale: 'en-US'
+    });
     failTokenExchangeCount = 2;
     await persistentPage.goto(app + '/en/login?callbackUrl=' + encodeURIComponent('/en/exams'));
-    await persistentPage.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
     await persistentPage.waitForURL(api + '/authorize?*');
+    const firstPersistentAuthorizeUrl = persistentPage.url();
     await persistentPage.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
-    const fallbackAlert = persistentPage.getByRole('alert');
+    await persistentPage.waitForURL(
+      (url) => url.href.startsWith(api + '/authorize?') && url.href !== firstPersistentAuthorizeUrl
+    );
+    await persistentPage.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
+    const fallbackAlert = persistentPage.locator('main').getByRole('alert');
     await fallbackAlert.waitFor();
-    const fallbackHref = await fallbackAlert.getByRole('link').first().getAttribute('href');
+    assert.equal(failTokenExchangeCount, 0);
+    const fallbackHref = await persistentPage
+      .locator('main')
+      .locator('a[href*="/login"]')
+      .first()
+      .getAttribute('href');
     assert.equal(new URL(fallbackHref, app).searchParams.get('callbackUrl'), '/en/exams');
     await persistentPage.close();
 
