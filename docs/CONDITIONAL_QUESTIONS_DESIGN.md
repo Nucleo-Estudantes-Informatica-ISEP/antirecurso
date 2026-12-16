@@ -184,8 +184,8 @@ Worked examples, `100 / 9 = 11.111...`:
 Generation algorithm (all non-realistic modes, conditional requests only):
 
 1. Eligible roots: independent eligible questions. Eligible dependents: dependents whose own options meet the minimum and whose parent is eligible.
-2. Walk candidates in the existing mode priority (primary pool, then fallback pool, each shuffled).
-3. Independent candidate: add if a slot is free. Dependent candidate: add if its parent is already selected and a slot is free; or if its parent is not selected and two slots are free, then add parent and dependent.
+2. Walk candidates in the existing mode priority (primary pool, then fallback pool, each shuffled). Keep one set of selected ids across both pools and skip any candidate whose id is already in it, so a question is never selected twice.
+3. Independent candidate: add if a slot is free. Dependent candidate: add if its parent is already selected and a slot is free; or if its parent is not selected and two slots are free, then add parent and dependent. When the parent is visited later it is already selected and is skipped.
 4. Stop at `N` slots. If candidates run out first, fail with the current "Insufficient questions" error.
 5. Group into units, shuffle units, order each unit parent first, serialize.
 
@@ -263,6 +263,7 @@ API:
 - Policy unit tests for each rejection rule, with a table of valid and invalid graphs.
 - Migration test: apply, rollback, reapply; deleting a subject that contains a parent and its dependents succeeds; deleting a parent that still has dependents fails.
 - Generation: each mode, exact `N` slots, parent before dependents, unit contiguity, `realistic` and anonymous never receive dependents, `conditional=true` without `attempt_id` is `422`.
+- Generation without repeats (deterministic regression): with candidates visited in the order `[dependent, parent, X, Y, Z, W]` in a 5-slot exam, the result has 5 distinct ids (parent, dependent and three of `X`, `Y`, `Z`, `W`) and the saved-state uniqueness check passes. A question present in both the primary and the fallback pool is selected once.
 - Verification: locked slots ignored, scores for the worked examples, no `answer_questions` row for locked slots, replay with stale locked answers returns the original result, non-conditional hash unchanged.
 - Review: a completed conditional attempt lists every slot, locked ones with `locked: true`.
 - State: bound save prunes locked answers and accepts only the snapshot order. Save and resume case: for a snapshot `[parent, dependent, other]`, saving `[parent, other, dependent]` is a `400` although the parent still comes first; saving the snapshot order with `currentQuestionIndex: 2` and recovering it restores `other`.
@@ -313,7 +314,7 @@ Acceptance criteria:
 - [ ] `QuestionDependencyPolicy` with the six rejection rules, covered by table tests.
 - [ ] `questions:import` accepts `depends_on` by `import_key`, in dry-run, apply, repeat and audit.
 - [ ] `conditional` query parameter, `depends_on` on generated and recovered questions, snapshot extended.
-- [ ] Generation algorithm for all modes except `realistic`, anonymous requests unchanged.
+- [ ] Generation algorithm for all modes except `realistic`, anonymous requests unchanged. It keeps one selected-id set across the primary and fallback pools and never selects an id twice; regression with candidate order `[dependent, parent, X, Y, Z, W]` in a 5-slot exam returns 5 distinct ids.
 - [ ] Requests that do not receive dependents (anonymous, without `conditional=true`, `realistic`) sample independent questions only. The import dry-run checks the default pool (at least 2 options, floor 10) and the realistic pool (subject `minimum_options`, floor its `realistic` size) separately, before and after the batch, and blocks a batch that drops a pool that was at its floor. Boundary regressions cover an anonymous request, the `realistic` pool and the mixed-option case (decision 4).
 - [ ] Verification with applicable-count scoring, locked grading, canonical replay hash and `not_applicable`.
 - [ ] Scoring covers the two-dependent skip case: `60` with the parent answered correctly, `66.67` with it skipped.
