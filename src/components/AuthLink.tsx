@@ -10,8 +10,9 @@ import swal from 'sweetalert';
 export default function AuthLink({
   href,
   onClick,
+  preservePrompt = false,
   ...props
-}: Omit<ComponentProps<typeof Link>, 'href'> & { href: string }) {
+}: Omit<ComponentProps<typeof Link>, 'href'> & { href: string; preservePrompt?: boolean }) {
   const lang = useLanguage();
   const t = useMessages();
   return (
@@ -35,7 +36,8 @@ export default function AuthLink({
           await startAuthNei(
             url.searchParams.get('callbackUrl'),
             localizedPath('/', lang),
-            withoutLang(url.pathname) === '/register'
+            withoutLang(url.pathname) === '/register',
+            { preservePrompt }
           );
         } catch {
           await swal(

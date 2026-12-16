@@ -6,18 +6,23 @@ const localBase = 'https://antirecurso.invalid';
 export const OAUTH_CALLBACK_RETRY_KEY = '@AntiRecurso:oauthCallbackRetry';
 const OAUTH_CALLBACK_PROMPT_KEY = '@AntiRecurso:oauthCallbackPrompt';
 
-export function clearOAuthCallbackRetry() {
+export function clearOAuthCallbackRetry({ preservePrompt = false } = {}) {
   try {
     window.sessionStorage.removeItem(OAUTH_CALLBACK_RETRY_KEY);
-    window.sessionStorage.removeItem(OAUTH_CALLBACK_PROMPT_KEY);
+    if (!preservePrompt) {
+      window.sessionStorage.removeItem(OAUTH_CALLBACK_PROMPT_KEY);
+    }
   } catch {
     // Ignore storage errors in restricted browsing contexts.
   }
 }
 
-function readOAuthCallbackPrompt(): 'select_account' | undefined {
+function readOAuthCallbackPrompt(destination: string): 'select_account' | undefined {
   try {
-    return window.sessionStorage.getItem(OAUTH_CALLBACK_PROMPT_KEY) === 'select_account'
+    const raw = window.sessionStorage.getItem(OAUTH_CALLBACK_PROMPT_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { destination?: string; prompt?: string } | null;
+    return parsed?.destination === destination && parsed?.prompt === 'select_account'
       ? 'select_account'
       : undefined;
   } catch {
@@ -67,13 +72,18 @@ export async function startAuthNei(
   destination: string | null,
   fallback: string,
   register = false,
-  { preserveCallbackRetry = false }: { preserveCallbackRetry?: boolean } = {}
+  {
+    preserveCallbackRetry = false,
+    preservePrompt = false
+  }: { preserveCallbackRetry?: boolean; preservePrompt?: boolean } = {}
 ) {
-  const preservedPrompt = preserveCallbackRetry ? readOAuthCallbackPrompt() : undefined;
+  const callbackUrl = localDestination(destination) ?? fallback;
+  const shouldKeepPrompt = !register && (preserveCallbackRetry || preservePrompt);
+  const preservedPrompt = shouldKeepPrompt ? readOAuthCallbackPrompt(callbackUrl) : undefined;
   if (!preserveCallbackRetry) {
-    clearOAuthCallbackRetry();
+    clearOAuthCallbackRetry({ preservePrompt: Boolean(preservedPrompt) });
   }
-  const options = { callbackUrl: localDestination(destination) ?? fallback };
+  const options = { callbackUrl };
   if (register) await signIn('zitadel', options, { prompt: 'create' });
   else if (preservedPrompt) await signIn('zitadel', options, { prompt: preservedPrompt });
   else await signIn('zitadel', options);
@@ -94,12 +104,16 @@ export async function signOutFromApp(callbackUrl = '/') {
 }
 
 export async function switchAuthNeiAccount(callbackUrl = '/') {
+  const normalizedCallbackUrl = localDestination(callbackUrl) ?? '/';
   clearOAuthCallbackRetry();
   try {
-    window.sessionStorage.setItem(OAUTH_CALLBACK_PROMPT_KEY, 'select_account');
+    window.sessionStorage.setItem(
+      OAUTH_CALLBACK_PROMPT_KEY,
+      JSON.stringify({ destination: normalizedCallbackUrl, prompt: 'select_account' })
+    );
   } catch {
     // Ignore storage errors in restricted browsing contexts.
   }
   await clearAppSessionBestEffort();
-  await signIn('zitadel', { callbackUrl }, { prompt: 'select_account' });
+  await signIn('zitadel', { callbackUrl: normalizedCallbackUrl }, { prompt: 'select_account' });
 }

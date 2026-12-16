@@ -110,7 +110,9 @@ export default function AuthRedirect({
     <div className="space-y-4 p-6">
       <p role="alert">{t('copy.could_not_open_the_authentication_portal_please_try_again')}</p>
       <Button asChild>
-        <AuthLink href={retry}>{t(register ? 'auth.register' : 'auth.login')}</AuthLink>
+        <AuthLink href={retry} preservePrompt={!register}>
+          {t(register ? 'auth.register' : 'auth.login')}
+        </AuthLink>
       </Button>
       {helpUrl && (
         <div>

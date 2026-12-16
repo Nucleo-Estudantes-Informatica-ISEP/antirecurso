@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { StrictMode } from 'react';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -17,8 +17,18 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('next-auth/react', () => ({ signIn: vi.fn(), signOut: vi.fn() }));
 vi.mock('next/link', () => ({
-  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
-    <a href={href}>{children}</a>
+  default: ({
+    href,
+    children,
+    onClick
+  }: {
+    href: string;
+    children: React.ReactNode;
+    onClick?: React.MouseEventHandler<HTMLAnchorElement>;
+  }) => (
+    <a href={href} onClick={onClick}>
+      {children}
+    </a>
   )
 }));
 afterEach(() => {
@@ -365,7 +375,7 @@ it('hydrates an error retry link with a same-origin absolute callbackUrl without
   }
 });
 
-it('preserves prompt=select_account when OAuthCallback auto-retries a switch-account flow', async () => {
+it('preserves prompt=select_account across auto-retry and manual fallback, and clears it on fresh sign-in', async () => {
   await switchAuthNeiAccount('/en/profile');
   expect(signIn).toHaveBeenCalledWith(
     'zitadel',
@@ -373,9 +383,10 @@ it('preserves prompt=select_account when OAuthCallback auto-retries a switch-acc
     { prompt: 'select_account' }
   );
 
+  // First OAuthCallback auto-retries with prompt=select_account.
   vi.mocked(signIn).mockClear();
   current.query = 'error=OAuthCallback&callbackUrl=%2Fen%2Fprofile';
-  render(
+  const first = render(
     <LanguageProvider lang="en">
       <Login />
     </LanguageProvider>
@@ -385,4 +396,28 @@ it('preserves prompt=select_account when OAuthCallback auto-retries a switch-acc
     { callbackUrl: '/en/profile' },
     { prompt: 'select_account' }
   );
+  first.unmount();
+
+  // Second OAuthCallback reveals manual fallback; clicking it preserves prompt=select_account.
+  vi.mocked(signIn).mockClear();
+  render(
+    <LanguageProvider lang="en">
+      <Login />
+    </LanguageProvider>
+  );
+  expect(screen.getByRole('alert')).toBeVisible();
+  expect(signIn).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('link', { name: 'Sign in' }));
+  });
+  expect(signIn).toHaveBeenCalledWith(
+    'zitadel',
+    { callbackUrl: '/en/profile' },
+    { prompt: 'select_account' }
+  );
+
+  // A fresh non-retry sign-in clears the stored prompt so future retries do not send select_account.
+  vi.mocked(signIn).mockClear();
+  await startAuthNei('/en/profile', '/en');
+  expect(signIn).toHaveBeenCalledWith('zitadel', { callbackUrl: '/en/profile' });
 });
