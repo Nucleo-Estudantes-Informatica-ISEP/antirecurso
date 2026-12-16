@@ -2,7 +2,7 @@
 
 import { useLanguage, useMessages } from '@/i18n/client';
 import { localizedPath } from '@/i18n/translations';
-import { startAuthNei } from '@/lib/client-auth-actions';
+import { localDestination, startAuthNei } from '@/lib/client-auth-actions';
 import { useSearchParams } from 'next/navigation';
 import AuthLink from './AuthLink';
 import { Button } from './ui/button';
@@ -11,14 +11,13 @@ import { useEffect, useRef, useState } from 'react';
 const OAUTH_CALLBACK_RETRY_KEY = '@AntiRecurso:oauthCallbackRetry';
 const OAUTH_CALLBACK_RETRY_TTL_MS = 2 * 60 * 1000;
 
-function consumeOAuthCallbackRetry(destination: string | null): boolean {
+function consumeOAuthCallbackRetry(resolvedDestination: string): boolean {
   try {
-    const key = destination ?? '';
     const raw = window.sessionStorage.getItem(OAUTH_CALLBACK_RETRY_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as { destination?: string; at?: number };
+      const parsed = JSON.parse(raw) as { destination?: string; at?: number } | null;
       if (
-        parsed.destination === key &&
+        parsed?.destination === resolvedDestination &&
         typeof parsed.at === 'number' &&
         Date.now() - parsed.at < OAUTH_CALLBACK_RETRY_TTL_MS
       ) {
@@ -27,7 +26,7 @@ function consumeOAuthCallbackRetry(destination: string | null): boolean {
     }
     window.sessionStorage.setItem(
       OAUTH_CALLBACK_RETRY_KEY,
-      JSON.stringify({ destination: key, at: Date.now() })
+      JSON.stringify({ destination: resolvedDestination, at: Date.now() })
     );
     return true;
   } catch {
@@ -54,6 +53,9 @@ export default function AuthRedirect({
   const t = useMessages();
   const searchParams = useSearchParams();
   const destination = searchParams.get('callbackUrl');
+  const safeDestination = localDestination(destination);
+  const fallbackDestination = localizedPath('/', lang);
+  const resolvedDestination = safeDestination ?? fallbackDestination;
   const errorCode = searchParams.get('error');
   const authError = errorCode !== null;
   const started = useRef(false);
@@ -69,12 +71,12 @@ export default function AuthRedirect({
         setRetryingCallback(false);
         return;
       }
-      if (!consumeOAuthCallbackRetry(destination)) {
+      if (!consumeOAuthCallbackRetry(resolvedDestination)) {
         setRetryingCallback(false);
         return;
       }
       started.current = true;
-      void startAuthNei(destination, localizedPath('/', lang), false).catch(() => {
+      void startAuthNei(resolvedDestination, fallbackDestination, false).catch(() => {
         setRetryingCallback(false);
         setFailed(true);
       });
@@ -82,12 +84,17 @@ export default function AuthRedirect({
     }
     clearOAuthCallbackRetry();
     started.current = true;
-    void startAuthNei(destination, localizedPath('/', lang), register).catch(() => setFailed(true));
-  }, [authError, destination, errorCode, lang, register]);
+    void startAuthNei(resolvedDestination, fallbackDestination, register).catch(() =>
+      setFailed(true)
+    );
+  }, [authError, errorCode, fallbackDestination, register, resolvedDestination]);
 
   if (!failed && (!authError || retryingCallback)) return null;
 
-  const retry = `/${register ? 'register' : 'login'}?${new URLSearchParams(destination ? { callbackUrl: destination } : {})}`;
+  const baseRetryPath = `/${register ? 'register' : 'login'}`;
+  const retry = safeDestination
+    ? `${baseRetryPath}?${new URLSearchParams({ callbackUrl: safeDestination })}`
+    : baseRetryPath;
 
   return (
     <div className="space-y-4 p-6">

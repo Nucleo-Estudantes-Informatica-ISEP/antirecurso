@@ -4,12 +4,21 @@ import { signIn, signOut } from 'next-auth/react';
 
 const localBase = 'https://antirecurso.invalid';
 
-function localDestination(value: string | null) {
-  if (!value?.startsWith('/')) return;
+export function localDestination(value: string | null) {
+  if (!value) return;
   try {
-    const url = new URL(value, localBase);
-    if (url.origin === localBase && !url.pathname.startsWith('//'))
-      return url.pathname + url.search + url.hash;
+    if (value.startsWith('/')) {
+      if (value.startsWith('//') || value.startsWith('/\\')) return;
+      const url = new URL(value, localBase);
+      if (url.origin === localBase && !url.pathname.startsWith('//'))
+        return url.pathname + url.search + url.hash;
+      return;
+    }
+    if (typeof window !== 'undefined' && /^https?:\/\//i.test(value)) {
+      const url = new URL(value);
+      if (url.origin === window.location.origin && !url.pathname.startsWith('//'))
+        return url.pathname + url.search + url.hash;
+    }
   } catch {
     // Fall back to the localized home for malformed input.
   }
