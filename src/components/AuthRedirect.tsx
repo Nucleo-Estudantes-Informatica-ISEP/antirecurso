@@ -2,17 +2,20 @@
 
 import { useLanguage, useMessages } from '@/i18n/client';
 import { localizedPath } from '@/i18n/translations';
-import { localDestination, startAuthNei } from '@/lib/client-auth-actions';
+import {
+  clearOAuthCallbackRetry,
+  localDestination,
+  OAUTH_CALLBACK_RETRY_KEY,
+  startAuthNei
+} from '@/lib/client-auth-actions';
 import { useSearchParams } from 'next/navigation';
 import AuthLink from './AuthLink';
 import { Button } from './ui/button';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-const OAUTH_CALLBACK_RETRY_KEY = '@AntiRecurso:oauthCallbackRetry';
-
 const emptySubscribe = () => () => {};
 const getClientOrigin = () => window.location.origin;
-const getServerOrigin = () => undefined;
+const getServerOrigin = () => null;
 
 function consumeOAuthCallbackRetry(resolvedDestination: string): boolean {
   try {
@@ -30,14 +33,6 @@ function consumeOAuthCallbackRetry(resolvedDestination: string): boolean {
     return true;
   } catch {
     return false;
-  }
-}
-
-function clearOAuthCallbackRetry() {
-  try {
-    window.sessionStorage.removeItem(OAUTH_CALLBACK_RETRY_KEY);
-  } catch {
-    // Ignore storage errors in restricted browsing contexts.
   }
 }
 
@@ -67,16 +62,18 @@ export default function AuthRedirect({
   useEffect(() => {
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
-        started.current = false;
         setRetryingCallback(false);
+        if (!authError) {
+          setFailed(true);
+        }
       }
     };
     window.addEventListener('pageshow', handlePageShow);
     return () => window.removeEventListener('pageshow', handlePageShow);
-  }, []);
+  }, [authError]);
 
   useEffect(() => {
-    if (started.current) return;
+    if (clientOrigin === null || started.current) return;
     if (authError) {
       if (register || errorCode !== 'OAuthCallback') {
         setRetryingCallback(false);
@@ -87,7 +84,9 @@ export default function AuthRedirect({
         return;
       }
       started.current = true;
-      void startAuthNei(resolvedDestination, fallbackDestination, false).catch(() => {
+      void startAuthNei(resolvedDestination, fallbackDestination, false, {
+        preserveCallbackRetry: true
+      }).catch(() => {
         setRetryingCallback(false);
         setFailed(true);
       });
@@ -98,7 +97,7 @@ export default function AuthRedirect({
     void startAuthNei(resolvedDestination, fallbackDestination, register).catch(() =>
       setFailed(true)
     );
-  }, [authError, errorCode, fallbackDestination, register, resolvedDestination]);
+  }, [authError, clientOrigin, errorCode, fallbackDestination, register, resolvedDestination]);
 
   if (!failed && (!authError || retryingCallback)) return null;
 

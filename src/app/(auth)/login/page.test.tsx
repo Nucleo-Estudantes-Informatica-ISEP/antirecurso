@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 import { StrictMode } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { signIn } from 'next-auth/react';
 import { LanguageProvider } from '@/i18n/client';
 import { authOptions } from '@/lib/auth';
+import { startAuthNei } from '@/lib/client-auth-actions';
 import Login from './page';
 import Register from '../register/page';
 const current = vi.hoisted(() => ({ query: '' }));
@@ -272,20 +275,92 @@ it('does not repeat OAuthCallback auto-retry after time elapses, rejects auth en
     expect(screen.getByRole('alert')).toBeVisible();
     expect(signIn).not.toHaveBeenCalled();
 
-    // Same-origin auth entry endpoints must not be accepted as post-login destinations.
-    cleanup();
-    window.sessionStorage.clear();
-    vi.mocked(signIn).mockClear();
-    current.query = new URLSearchParams({
-      callbackUrl: `${window.location.origin}/api/auth/signin`
-    }).toString();
-    render(
-      <LanguageProvider lang="en">
-        <Login />
-      </LanguageProvider>
-    );
-    expect(signIn).toHaveBeenCalledWith('zitadel', { callbackUrl: '/en' });
+    // Same-origin auth entry endpoints (including repeated slashes and locales) must be rejected.
+    for (const authEntry of [
+      `${window.location.origin}/api/auth/signin`,
+      '/login',
+      '/pt/register',
+      '/en/login/',
+      '/en//login'
+    ]) {
+      cleanup();
+      window.sessionStorage.clear();
+      vi.mocked(signIn).mockClear();
+      current.query = new URLSearchParams({ callbackUrl: authEntry }).toString();
+      render(
+        <LanguageProvider lang="en">
+          <Login />
+        </LanguageProvider>
+      );
+      expect(signIn).toHaveBeenCalledWith('zitadel', { callbackUrl: '/en' });
+    }
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it('re-arms OAuthCallback auto-retry when a fresh sign-in starts via startAuthNei (e.g. AuthLink)', async () => {
+  current.query = 'error=OAuthCallback&callbackUrl=%2Fen%2Fprofile';
+  const first = render(
+    <LanguageProvider lang="en">
+      <Login />
+    </LanguageProvider>
+  );
+  expect(signIn).toHaveBeenCalledTimes(1);
+  first.unmount();
+
+  // Starting a fresh sign-in (such as clicking AuthLink) clears the prior retry marker.
+  vi.mocked(signIn).mockClear();
+  await startAuthNei('/en/profile', '/en');
+  expect(signIn).toHaveBeenCalledWith('zitadel', { callbackUrl: '/en/profile' });
+
+  // A subsequent OAuthCallback in the new flow gets its single automatic retry.
+  vi.mocked(signIn).mockClear();
+  render(
+    <LanguageProvider lang="en">
+      <Login />
+    </LanguageProvider>
+  );
+  expect(signIn).toHaveBeenCalledWith('zitadel', { callbackUrl: '/en/profile' });
+});
+
+it('hydrates an error retry link with a same-origin absolute callbackUrl without mismatch and updates href post-hydration', () => {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+  current.query = new URLSearchParams({
+    error: 'OAuthSignin',
+    callbackUrl: `${window.location.origin}/en/profile`
+  }).toString();
+
+  const html = renderToString(
+    <LanguageProvider lang="en">
+      <Login />
+    </LanguageProvider>
+  );
+  expect(html).toContain('href="/en/login"');
+
+  const container = document.createElement('div');
+  container.innerHTML = html;
+  document.body.appendChild(container);
+
+  let root: ReturnType<typeof hydrateRoot> | undefined;
+  try {
+    act(() => {
+      root = hydrateRoot(
+        container,
+        <LanguageProvider lang="en">
+          <Login />
+        </LanguageProvider>
+      );
+    });
+
+    expect(consoleError).not.toHaveBeenCalled();
+    const link = container.querySelector('a[href^="/en/login"]');
+    expect(link?.getAttribute('href')).toBe('/en/login?callbackUrl=%2Fen%2Fprofile');
+  } finally {
+    act(() => {
+      root?.unmount();
+    });
+    container.remove();
+    consoleError.mockRestore();
   }
 });
