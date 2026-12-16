@@ -234,10 +234,7 @@ const server = createServer((req, res) => {
     await persistentPage.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
     const fallbackAlert = persistentPage.getByRole('alert');
     await fallbackAlert.waitFor();
-    const fallbackHref = await persistentPage
-      .locator('a[href^="/en/login"]')
-      .first()
-      .getAttribute('href');
+    const fallbackHref = await fallbackAlert.getByRole('link').first().getAttribute('href');
     assert.equal(new URL(fallbackHref, app).searchParams.get('callbackUrl'), '/en/exams');
     await persistentPage.close();
 
