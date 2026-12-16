@@ -212,23 +212,27 @@ const server = createServer((req, res) => {
       process.env.CHROME ? { executablePath: process.env.CHROME } : {}
     );
     const page = await browser.newPage({ reducedMotion: 'reduce' });
-    await page.goto(app + '/en');
-    await page.getByRole('navigation').getByRole('link', { name: 'Create account' }).click();
+    const examList = app + '/en/exams';
+    const callback = '?callbackUrl=' + encodeURIComponent('/en/exams');
+    await page.goto(app + '/en/register' + callback);
     await page.waitForURL(api + '/authorize?*');
     assert.equal(new URL(page.url()).searchParams.get('prompt'), 'create');
 
-    // Transient OAuthCallback failure automatically retries once and preserves the destination.
-    failTokenExchangeCount = 1;
-    await page.goto(app + '/en/login?callbackUrl=' + encodeURIComponent('/en/exams'));
-    await page.waitForURL(api + '/authorize?*');
-    const firstTransientAuthorizeUrl = page.url();
+    // Simulate OAuth check cookies expiring while the user completes registration.
+    const registrationAuthorizeUrl = page.url();
+    const checkCookies = /next-auth\.(?:state|pkce\.code_verifier)$/;
+    assert.equal(
+      (await page.context().cookies(app)).filter(({ name }) => checkCookies.test(name)).length,
+      2
+    );
+    await page.context().clearCookies({ name: checkCookies });
     await page.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
     await page.waitForURL(
-      (url) => url.href.startsWith(api + '/authorize?') && url.href !== firstTransientAuthorizeUrl
+      (url) => url.href.startsWith(api + '/authorize?') && url.href !== registrationAuthorizeUrl
     );
     await page.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
-    await page.waitForURL(app + '/en/exams');
-    assert.equal(failTokenExchangeCount, 0);
+    await page.waitForURL(examList);
+    assert.equal((await page.request.get(app + '/api/auth/session')).status(), 200);
 
     // Persistent OAuthCallback failure stops after one auto-retry and shows the manual fallback.
     const persistentPage = await browser.newPage({
@@ -236,7 +240,7 @@ const server = createServer((req, res) => {
       locale: 'en-US'
     });
     failTokenExchangeCount = 2;
-    await persistentPage.goto(app + '/en/login?callbackUrl=' + encodeURIComponent('/en/exams'));
+    await persistentPage.goto(app + '/en/login' + callback);
     await persistentPage.waitForURL(api + '/authorize?*');
     const firstPersistentAuthorizeUrl = persistentPage.url();
     await persistentPage.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
@@ -247,12 +251,21 @@ const server = createServer((req, res) => {
     const fallbackAlert = persistentPage.locator('main').getByRole('alert');
     await fallbackAlert.waitFor();
     assert.equal(failTokenExchangeCount, 0);
-    const fallbackHref = await persistentPage
-      .locator('main')
-      .locator('a[href*="/login"]')
-      .first()
-      .getAttribute('href');
+    const failedCallbackUrl = persistentPage.url();
+    const fallbackLink = persistentPage
+      .getByRole('main')
+      .getByRole('link', { name: 'Sign in', exact: true });
+    const fallbackHref = await fallbackLink.getAttribute('href');
     assert.equal(new URL(fallbackHref, app).searchParams.get('callbackUrl'), '/en/exams');
+    await fallbackLink.click();
+    await persistentPage.waitForURL(api + '/authorize?*');
+    await persistentPage.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
+    await persistentPage.waitForURL(examList);
+    assert.equal((await persistentPage.request.get(app + '/api/auth/session')).status(), 200);
+    // Recreate the failed page as a browser can do on Back without a bfcache entry.
+    await persistentPage.goto(failedCallbackUrl);
+    await fallbackAlert.waitFor();
+    assert.equal(persistentPage.url(), failedCallbackUrl);
     await persistentPage.close();
 
     await page.goto(app + '/en/exams');

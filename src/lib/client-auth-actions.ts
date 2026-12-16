@@ -6,12 +6,10 @@ const localBase = 'https://antirecurso.invalid';
 export const OAUTH_CALLBACK_RETRY_KEY = '@AntiRecurso:oauthCallbackRetry';
 const OAUTH_CALLBACK_PROMPT_KEY = '@AntiRecurso:oauthCallbackPrompt';
 
-export function clearOAuthCallbackRetry({ preservePrompt = false } = {}) {
+export function clearOAuthCallbackRetry() {
   try {
     window.sessionStorage.removeItem(OAUTH_CALLBACK_RETRY_KEY);
-    if (!preservePrompt) {
-      window.sessionStorage.removeItem(OAUTH_CALLBACK_PROMPT_KEY);
-    }
+    window.sessionStorage.removeItem(OAUTH_CALLBACK_PROMPT_KEY);
   } catch {
     // Ignore storage errors in restricted browsing contexts.
   }
@@ -72,17 +70,12 @@ export async function startAuthNei(
   destination: string | null,
   fallback: string,
   register = false,
-  {
-    preserveCallbackRetry = false,
-    preservePrompt = false
-  }: { preserveCallbackRetry?: boolean; preservePrompt?: boolean } = {}
+  { preserveCallbackRetry = false }: { preserveCallbackRetry?: boolean } = {}
 ) {
   const callbackUrl = localDestination(destination) ?? fallback;
-  const shouldKeepPrompt = !register && (preserveCallbackRetry || preservePrompt);
-  const preservedPrompt = shouldKeepPrompt ? readOAuthCallbackPrompt(callbackUrl) : undefined;
-  if (!preserveCallbackRetry) {
-    clearOAuthCallbackRetry({ preservePrompt: Boolean(preservedPrompt) });
-  }
+  const preservedPrompt =
+    !register && preserveCallbackRetry ? readOAuthCallbackPrompt(callbackUrl) : undefined;
+  if (!preserveCallbackRetry) clearOAuthCallbackRetry();
   const options = { callbackUrl };
   if (register) await signIn('zitadel', options, { prompt: 'create' });
   else if (preservedPrompt) await signIn('zitadel', options, { prompt: preservedPrompt });

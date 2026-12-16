@@ -416,6 +416,17 @@ it('preserves prompt=select_account across auto-retry and manual fallback, and c
     { prompt: 'select_account' }
   );
 
+  // Back can recreate the failed page without restoring it from bfcache.
+  cleanup();
+  vi.mocked(signIn).mockClear();
+  render(
+    <LanguageProvider lang="en">
+      <Login />
+    </LanguageProvider>
+  );
+  expect(screen.getByRole('alert')).toBeVisible();
+  expect(signIn).not.toHaveBeenCalled();
+
   // A fresh non-retry sign-in clears the stored prompt so future retries do not send select_account.
   vi.mocked(signIn).mockClear();
   await startAuthNei('/en/profile', '/en');
