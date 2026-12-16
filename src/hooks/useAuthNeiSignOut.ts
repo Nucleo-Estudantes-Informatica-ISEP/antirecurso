@@ -2,6 +2,7 @@
 
 import useSession from '@/hooks/useSession';
 import { useRouter } from '@/i18n/navigation';
+import { clearOAuthCallbackRetry } from '@/lib/client-auth-actions';
 import { signOut } from 'next-auth/react';
 
 export default function useAuthNeiSignOut() {
@@ -23,6 +24,7 @@ export default function useAuthNeiSignOut() {
 
     try {
       await signOut({ redirect: false });
+      clearOAuthCallbackRetry();
       clear();
     } catch {
       return 'auth.appSignOutFailed' as const;

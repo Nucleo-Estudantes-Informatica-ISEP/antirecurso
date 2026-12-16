@@ -5,7 +5,7 @@ import { useLanguage, useMessages } from '@/i18n/client';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { ArrowRight, ShieldCheck } from 'lucide-react';
-import { signIn } from 'next-auth/react';
+import { startAuthNei } from '@/lib/client-auth-actions';
 import AuthLink from '@/components/AuthLink';
 import swal from 'sweetalert';
 
@@ -15,7 +15,7 @@ const ResetPasswordVerify: React.FC = () => {
 
   async function handleOpenAuthPortal() {
     try {
-      await signIn('zitadel', { callbackUrl: `/${lang}` });
+      await startAuthNei(`/${lang}`, `/${lang}`);
     } catch {
       await swal(
         'Oops!',
