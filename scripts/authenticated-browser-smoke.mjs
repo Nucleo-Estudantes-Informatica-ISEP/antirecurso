@@ -18,6 +18,7 @@ const student = {
 const subject = { id: 12, name: 'Fixture Subject' };
 let examStatus = 401;
 let noteStatus = 401;
+let failTokenExchangeCount = 0;
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'fixture', alg: 'RS256', use: 'sig' };
 const claims = {
@@ -98,13 +99,19 @@ const server = createServer((req, res) => {
     res.writeHead(303, { location: redirect.href });
     return res.end();
   }
-  if (url.pathname === '/oauth/v2/token')
+  if (url.pathname === '/oauth/v2/token') {
+    if (failTokenExchangeCount > 0) {
+      failTokenExchangeCount -= 1;
+      res.statusCode = 500;
+      return res.end(JSON.stringify({ error: 'server_error' }));
+    }
     body = {
       token_type: 'Bearer',
       access_token: accessToken,
       id_token: idToken(),
       expires_in: 900
     };
+  }
   if (url.pathname === '/user') body = student;
   if (url.pathname === '/user/scores') body = [];
   if (url.pathname === '/exams/pending') body = { data: [] };
@@ -210,9 +217,31 @@ const server = createServer((req, res) => {
     await page.waitForURL(api + '/authorize?*');
     assert.equal(new URL(page.url()).searchParams.get('prompt'), 'create');
 
+    // Transient OAuthCallback failure automatically retries once and preserves the destination.
+    failTokenExchangeCount = 1;
     await page.goto(app + '/en/login?callbackUrl=' + encodeURIComponent('/en/exams'));
     await page.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
+    await page.waitForURL(api + '/authorize?*');
+    await page.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
     await page.waitForURL(app + '/en/exams');
+
+    // Persistent OAuthCallback failure stops after one auto-retry and shows the manual fallback.
+    const persistentPage = await browser.newPage({ reducedMotion: 'reduce' });
+    failTokenExchangeCount = 2;
+    await persistentPage.goto(app + '/en/login?callbackUrl=' + encodeURIComponent('/en/exams'));
+    await persistentPage.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
+    await persistentPage.waitForURL(api + '/authorize?*');
+    await persistentPage.getByRole('button', { name: 'Sign in as Fixture Student' }).click();
+    const fallbackAlert = persistentPage.getByRole('alert');
+    await fallbackAlert.waitFor();
+    const fallbackHref = await persistentPage
+      .locator('a[href^="/en/login"]')
+      .first()
+      .getAttribute('href');
+    assert.equal(new URL(fallbackHref, app).searchParams.get('callbackUrl'), '/en/exams');
+    await persistentPage.close();
+
+    await page.goto(app + '/en/exams');
     await page.getByRole('link', { name: /Fixture Subject/i }).click();
     await page.getByRole('button', { name: /Custom mode/i }).click();
     const dialog = page.getByRole('dialog');

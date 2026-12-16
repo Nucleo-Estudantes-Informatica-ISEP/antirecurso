@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { signIn } from 'next-auth/react';
 import { LanguageProvider } from '@/i18n/client';
 import { authOptions } from '@/lib/auth';
-import { startAuthNei } from '@/lib/client-auth-actions';
+import { startAuthNei, switchAuthNeiAccount } from '@/lib/client-auth-actions';
 import Login from './page';
 import Register from '../register/page';
 const current = vi.hoisted(() => ({ query: '' }));
@@ -15,7 +15,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/en/login',
   useSearchParams: () => new URLSearchParams(current.query)
 }));
-vi.mock('next-auth/react', () => ({ signIn: vi.fn() }));
+vi.mock('next-auth/react', () => ({ signIn: vi.fn(), signOut: vi.fn() }));
 vi.mock('next/link', () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
     <a href={href}>{children}</a>
@@ -363,4 +363,26 @@ it('hydrates an error retry link with a same-origin absolute callbackUrl without
     container.remove();
     consoleError.mockRestore();
   }
+});
+
+it('preserves prompt=select_account when OAuthCallback auto-retries a switch-account flow', async () => {
+  await switchAuthNeiAccount('/en/profile');
+  expect(signIn).toHaveBeenCalledWith(
+    'zitadel',
+    { callbackUrl: '/en/profile' },
+    { prompt: 'select_account' }
+  );
+
+  vi.mocked(signIn).mockClear();
+  current.query = 'error=OAuthCallback&callbackUrl=%2Fen%2Fprofile';
+  render(
+    <LanguageProvider lang="en">
+      <Login />
+    </LanguageProvider>
+  );
+  expect(signIn).toHaveBeenCalledWith(
+    'zitadel',
+    { callbackUrl: '/en/profile' },
+    { prompt: 'select_account' }
+  );
 });

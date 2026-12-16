@@ -4,12 +4,24 @@ import { signIn, signOut } from 'next-auth/react';
 
 const localBase = 'https://antirecurso.invalid';
 export const OAUTH_CALLBACK_RETRY_KEY = '@AntiRecurso:oauthCallbackRetry';
+const OAUTH_CALLBACK_PROMPT_KEY = '@AntiRecurso:oauthCallbackPrompt';
 
 export function clearOAuthCallbackRetry() {
   try {
     window.sessionStorage.removeItem(OAUTH_CALLBACK_RETRY_KEY);
+    window.sessionStorage.removeItem(OAUTH_CALLBACK_PROMPT_KEY);
   } catch {
     // Ignore storage errors in restricted browsing contexts.
+  }
+}
+
+function readOAuthCallbackPrompt(): 'select_account' | undefined {
+  try {
+    return window.sessionStorage.getItem(OAUTH_CALLBACK_PROMPT_KEY) === 'select_account'
+      ? 'select_account'
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -57,11 +69,13 @@ export async function startAuthNei(
   register = false,
   { preserveCallbackRetry = false }: { preserveCallbackRetry?: boolean } = {}
 ) {
+  const preservedPrompt = preserveCallbackRetry ? readOAuthCallbackPrompt() : undefined;
   if (!preserveCallbackRetry) {
     clearOAuthCallbackRetry();
   }
   const options = { callbackUrl: localDestination(destination) ?? fallback };
   if (register) await signIn('zitadel', options, { prompt: 'create' });
+  else if (preservedPrompt) await signIn('zitadel', options, { prompt: preservedPrompt });
   else await signIn('zitadel', options);
 }
 
@@ -81,6 +95,11 @@ export async function signOutFromApp(callbackUrl = '/') {
 
 export async function switchAuthNeiAccount(callbackUrl = '/') {
   clearOAuthCallbackRetry();
+  try {
+    window.sessionStorage.setItem(OAUTH_CALLBACK_PROMPT_KEY, 'select_account');
+  } catch {
+    // Ignore storage errors in restricted browsing contexts.
+  }
   await clearAppSessionBestEffort();
   await signIn('zitadel', { callbackUrl }, { prompt: 'select_account' });
 }
