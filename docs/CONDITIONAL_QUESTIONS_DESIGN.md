@@ -21,7 +21,7 @@ Verified against web `dev` at `699af5e` and API `origin/dev` at `b875c47`.
 
 - There is no dependency concept in either repository. A search of the API (`app`, `database/migrations`, `docs`) and the web (`src`) found no column, relation, type or UI for it.
 - `questions` rows are flat and carry no grouping. The legacy bank in `database/data/questions.json` (1,622 questions) has no question that refers to another question by number or position. This was a text search, not a content review.
-- Generation picks a random sample and shuffles it per question (`app/services/exams/exam_generation_service.ts`, `generate` and `fillFromPools`). Eligibility is `options.length >= minimum_options`.
+- Generation picks a random sample and shuffles it per question (`app/services/exams/exam_generation_service.ts`, `generate` and `fillFromPools`). Eligibility is `options.length >= minimum_options`. The default rule uses `minimum_options = 2` and `n_of_questions = 10` for `default`, `new`, `wrong`, `hard` and `custom`. `realistic` alone uses the subject's own rule (`exam_config.ts`), for example RCOMP with 17 questions of at least 4 options.
 - Verification requires exactly `N` answers, where `N` is fixed by mode (`default`, `new`, `wrong`, `hard`: 10; `realistic`: per subject; `custom`: 5 to 50). Each question is worth `100 / N`, and unanswered questions are counted (`exam_verification_service.ts`, `questionScore` and `wrongAnswers`).
 - A stored attempt (`exam_attempts.snapshot`) freezes the questions, options and correct options at generation. It exists only when the client sends `attempt_id`. Completed review enumerates snapshot questions and fails with `409` when a snapshot question has no grading or answer row (`exams_controller.ts`, `show`).
 - Saved state is version 2: `questionIds` in presentation order, `answers`, `currentQuestionIndex`. The server validates only structure, uniqueness and subject membership (`exam_state_policy.ts`, `exams_controller.ts` `saveState`). Bound saves require the same question id set as the attempt.
@@ -89,7 +89,12 @@ Reasons: transitive unlock and re-lock semantics, answer pruning and slot accoun
 
 Dependents are served only when all of these hold: the request is authenticated, `attempt_id` is present, and the new query parameter `conditional=true` is present. Anonymous users and older web or mobile clients never receive a dependent, so they never meet a contract they cannot render. `conditional=true` without `attempt_id` is a `422`. In `realistic` mode the parameter is accepted and has no effect.
 
-Requests that do not receive dependents (anonymous, without `conditional=true`, and `realistic`) sample independent questions only. A dependent is never served alone, because its statement can rely on its parent. This is an intentional compatibility change: for those requests a subject's pool shrinks by its number of dependents, and `custom` requests are limited by the same independent pool. To keep every supported mode servable, the import dry-run blocks a batch that would leave a subject with fewer than `F` independent eligible questions when it had at least `F` before (decision 8). `F` is the larger of 10 and the fixed size of the subject's `realistic` exam. A subject already below `F` is not blocked.
+Requests that do not receive dependents (anonymous, without `conditional=true`, and `realistic`) sample independent questions only. A dependent is never served alone, because its statement can rely on its parent. This is an intentional compatibility change, and it also affects clients that never opt in: for those requests a subject's pool shrinks by its number of dependents, and `custom` requests are limited by the same independent pool. The two fixed-size pools have different eligibility rules, so the import keeps each one servable on its own (decision 8):
+
+- default pool: independent questions with at least 2 options, floor 10 (`default`, `new`, `wrong`, `hard`);
+- realistic pool: independent questions with at least the subject's `minimum_options`, floor the subject's `realistic` size.
+
+A floor is enforced only for a pool that was at or above it before the batch. A pool already below its floor is not blocked.
 
 ### 5. Persistence and API representation
 
@@ -212,7 +217,7 @@ Reviewed import (`questions:import`) gets an optional entry field, always keyed 
 
 - Omitted keeps the stored dependency, explicit `null` clears it (same convention as `repeated`, `in_plan`, `ref`).
 - Problems appear in the dry-run report with the rest. Any problem blocks the whole batch.
-- The dry-run also counts, after the batch, the independent eligible questions of every subject the batch touches. A subject that had at least `F` of them before the batch and would drop below `F` is a problem (decision 4), where `F` is the larger of 10 and the fixed size of the subject's `realistic` exam. The count runs under the same lock as the apply step.
+- The dry-run also checks the two independent pools of every subject the batch touches, each with its own eligibility rule and floor (decision 4). It counts each pool before and after the batch, and a pool that was at or above its floor and would drop below it is a problem that blocks the batch. The counts run under the same lock as the apply step. The check is per pool because one count cannot stand for both: with 17 four-option and 5 two-option questions, attaching a four-option question as a dependent leaves 21 default-eligible questions but only 16 realistic-eligible ones.
 - The apply step writes questions first, then dependency rows, in the same transaction, under the existing lock.
 - The audit before and after snapshots include the dependency.
 - Admin `PUT /questions/:id` does not change dependencies, and keeps rejecting option order changes, so unlock references cannot go stale.
@@ -245,10 +250,10 @@ WHERE q.subject_id <> p.subject_id
 
 ## Compatibility and rollout
 
-- Everything is additive and opt-in. Existing clients, anonymous exams, `realistic` mode and completed history behave exactly as before.
+- The API contract is additive and opt-in: existing clients receive the same payload shape and no dependents. One behavior change reaches clients that never opt in: a question that becomes a dependent leaves their pools (decision 4), guarded by the import floors. Completed history behaves as before.
 - Deploy order follows `AGENTS.md`: API migration and endpoints first, smoke them, then the web.
 - The web needs stored attempts before it can ship this. That prerequisite is its own issue.
-- Mobile clients are unaffected until they send `conditional=true`.
+- Mobile clients receive no dependents and no new fields until they send `conditional=true`. They share the independent-only pool change.
 - Scoring trade-off, intentional in v1: a locked dependent leaves the denominator, while a skipped parent stays in it as unanswered, with no wrong-answer penalty. Skipping a parent the student could answer can therefore raise the score. Without a penalizing factor it pays when `k * (c + 1) > A`, where `A` is the number of applicable slots while the parent is answered (`N` minus the slots that other skipped parents already lock, so `A = N` when no other parent is skipped), `k` the number of dependents of this parent, all left blank, and `c` the correct answers among the other applicable slots. With one dependent it never pays, with more it can: in a `custom` exam of 5 slots with a parent, two dependents left blank and two other correct answers, answering the parent correctly scores `3/5 = 60%` and skipping it scores `2/3 = 66.67%`. The score reaches the scoreboard. v1 accepts this so that nobody is graded on a question that was never shown; if it is abused, the alternative is to count locked slots in the denominator.
 
 ## Test plan
@@ -262,7 +267,7 @@ API:
 - Review: a completed conditional attempt lists every slot, locked ones with `locked: true`.
 - State: bound save prunes locked answers and accepts only the snapshot order. Save and resume case: for a snapshot `[parent, dependent, other]`, saving `[parent, other, dependent]` is a `400` although the parent still comes first; saving the snapshot order with `currentQuestionIndex: 2` and recovering it restores `other`.
 - Opted-in exam with no dependent (regression): generate with `conditional=true` in a subject where no dependent is selected, save the same ids in another order (accepted), resume and review. No payload has `depends_on` and the exam behaves like an ordinary one. The state endpoint returns the saved order and recovery returns the snapshot order.
-- Pool boundary (regression): a subject with exactly 10 eligible questions, where the dry-run blocks a batch that attaches one of them as a dependent. With 11 eligible questions the batch applies, and an anonymous `default` exam and a request without `conditional=true` return 10 independent questions and never the dependent. The `realistic` pool excludes dependents and is sized from the independent count.
+- Pool boundary (regression), one case per pool and one with mixed option counts. Default pool: a subject with exactly 10 independent questions of at least 2 options, where the dry-run blocks a batch that attaches one as a dependent; with 11 the batch applies, and an anonymous `default` exam and a request without `conditional=true` return 10 independent questions and never the dependent. Realistic pool with mixed options: 17 questions of at least 4 options and 5 with 2 options, where attaching a four-option question is blocked (21 default-eligible but 16 realistic-eligible) and attaching a two-option question is accepted. Default pool below the realistic threshold: 12 two-option questions and 3 four-option ones, where the realistic pool is already below its floor and not checked, and attaching enough two-option questions to leave 9 is blocked by the default floor. The `realistic` pool excludes dependents and is sized from its own independent count.
 - Skip trade-off: 5 slots, a parent with two dependents left blank and two other correct answers scores `60` with the parent answered correctly and `66.67` with the parent skipped.
 - Unlocked unanswered dependent (regression): answer the parent and leave the dependent null. It counts in `applicable` as not answered; one `answer_questions` row has a null option and `is_wrong = true`; the snapshot grading has no `locked`; review lists it unanswered; `new` treats it as seen and `wrong` includes it with its parent. The same attempt with the parent unanswered writes no row for the dependent and leaves its pools unchanged.
 - Admin update: changing `source` on a parent and on a dependent is a `422` and changes nothing; an unchanged or omitted `source` succeeds; an unlinked question can still change it; an update racing an import that adds the edge cannot leave mismatched sources.
@@ -309,7 +314,7 @@ Acceptance criteria:
 - [ ] `questions:import` accepts `depends_on` by `import_key`, in dry-run, apply, repeat and audit.
 - [ ] `conditional` query parameter, `depends_on` on generated and recovered questions, snapshot extended.
 - [ ] Generation algorithm for all modes except `realistic`, anonymous requests unchanged.
-- [ ] Requests that do not receive dependents (anonymous, without `conditional=true`, `realistic`) sample independent questions only, and the import dry-run blocks a batch that drops a subject below `F` (decision 4). Boundary regression covers an anonymous request and the `realistic` pool.
+- [ ] Requests that do not receive dependents (anonymous, without `conditional=true`, `realistic`) sample independent questions only. The import dry-run checks the default pool (at least 2 options, floor 10) and the realistic pool (subject `minimum_options`, floor its `realistic` size) separately, before and after the batch, and blocks a batch that drops a pool that was at its floor. Boundary regressions cover an anonymous request, the `realistic` pool and the mixed-option case (decision 4).
 - [ ] Verification with applicable-count scoring, locked grading, canonical replay hash and `not_applicable`.
 - [ ] Scoring covers the two-dependent skip case: `60` with the parent answered correctly, `66.67` with it skipped.
 - [ ] An opted-in exam with no dependent is treated as ordinary; regression generates, saves in another order, resumes and reviews it.
